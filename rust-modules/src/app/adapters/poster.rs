@@ -1836,6 +1836,9 @@ mod tests {
 
     #[test]
     fn only_an_http_url_in_a_real_box_makes_a_direct_key() {
+        // `direct_key` memoizes in `KEY_MEMO`, a `static mut` that `one_server()`'s tests reset
+        // under this lock; without it the parallel runner raced the two (UB, test-only).
+        let _serial = plx_base::testlock::serial();
         assert!(direct_key("ftp://h/x.png", 96, 56).is_none());
         assert!(direct_key("/library/metadata/1/thumb", 96, 56).is_none(), "a server path is not a URL");
         assert!(direct_key("http://h/x.png", 0, 56).is_none());

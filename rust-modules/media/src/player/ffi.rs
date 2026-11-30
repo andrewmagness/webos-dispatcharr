@@ -177,9 +177,11 @@ impl plx_platform::tv::sink::VideoSink for StarfishSink {
     /// first thing to check when webOS 5+ plays sound over a black screen. Points at the seam's own
     /// long-lived buffer, so it is never NULL and never owned here. No token — it reads a static char[].
     #[inline]
-    fn window_id(&self) -> &'static CStr {
-        // SAFETY: never NULL and always NUL-terminated (`g_window_id` is a zero-initialised char[64]).
-        unsafe { CStr::from_ptr(sys::vp_window_id()) }
+    fn window_id(&self) -> String {
+        // SAFETY: never NULL and always NUL-terminated (`g_window_id` is a zero-initialised
+        // char[64], written only with snprintf). Copied before returning: the buffer is rewritten
+        // by the next create/destroy.
+        unsafe { CStr::from_ptr(sys::vp_window_id()) }.to_string_lossy().into_owned()
     }
 
     /// `VP_EXPORTED` only. Create the exported window; the returned id must go into the Load payload

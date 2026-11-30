@@ -532,3 +532,11 @@ fn a_hostile_channel_uuid_stays_one_path_segment() {
         assert!(url.ends_with(want), "{uuid:?} -> {url}");
     }
 }
+
+/// A negative field is not a time: the guide would place the programme an hour or a day early.
+#[test]
+fn a_negative_iso8601_field_is_no_time() {
+    for bad in ["2024-02-29T-1:00:00Z", "2024-02-29T00:-1:00Z", "2024-02-29T00:00:-1Z", "-024-02-29T00:00:00Z"] {
+        assert_eq!(parse_iso8601(bad), None, "{bad}");
+    }
+}

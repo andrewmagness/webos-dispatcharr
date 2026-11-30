@@ -3749,6 +3749,9 @@ pub fn demux(
                 let pkt = av_packet_alloc();
                 if pkt.is_null() {
                     crate::player::log("ff: packet_alloc failed");
+                    // Opened above, and `SubTracks` has no Drop: the break skips the close at
+                    // the end of this pass, which leaked every subtitle decoder context.
+                    sub_tracks.close();
                     avformat_close_input(&mut fmt);
                     free_avio(avio);
                     break;
@@ -3926,11 +3929,13 @@ pub fn demux(
                         // every frame undecodable.
                         let adts_reframe = aac_adts.filter(|_| !packet_has_adts(raw));
                         let pushed = if let Some((freq_idx, chan_cfg)) = adts_reframe {
-                            // prepend a 7-byte ADTS header so LG's decoder can frame the raw AAC
-                            let plen = (*pkt).size as usize;
+                            // prepend a 7-byte ADTS header so LG's decoder can frame the raw AAC.
+                            // `raw` is the packet already bounds-checked above (null data and a
+                            // negative size read as empty), never a second unchecked slice.
+                            let plen = raw.len();
                             let mut framed = Vec::with_capacity(7 + plen);
                             framed.extend_from_slice(&adts_header(freq_idx, chan_cfg, plen));
-                            framed.extend_from_slice(std::slice::from_raw_parts((*pkt).data, plen));
+                            framed.extend_from_slice(raw);
                             crate::aq::aq_push_with_drain(
                                 aqa_p,
                                 framed.as_ptr(),
@@ -3941,7 +3946,6 @@ pub fn demux(
                                 || state.drain_wire(),
                             )
                         } else if dts_audio {
-                            let raw = std::slice::from_raw_parts((*pkt).data, (*pkt).size.max(0) as usize);
                             let Some(core) = dts_core_packet(raw) else {
                                 crate::player::log("ff: DTS packet has no complete supported core; refusing audio feed");
                                 SHARED.demux_failed.store(true, Ordering::Release);

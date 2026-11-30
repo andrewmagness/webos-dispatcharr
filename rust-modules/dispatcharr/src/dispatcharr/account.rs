@@ -132,12 +132,16 @@ pub fn clear() {
     publish_identity(None);
 }
 
-/// Hand the log scrubber the signed-in username to redact (`plx_base::eventlog::scrub::
-/// set_identities`), or withdraw it. A username is household identity — often a person's name —
-/// and has no recognisable shape, so knowing it is the only way to keep it out of the event log.
+/// Hand the log scrubber the signed-in username AND the API key to redact (`plx_base::eventlog::
+/// scrub::set_identities`), or withdraw them. A username is household identity, often a person's
+/// name, and has no recognisable shape, so knowing it is the only way to keep it out of the event
+/// log. The key is recognisable only after a header or parameter name the scrubber knows; a key
+/// echoed some other way (an error string, a URL) is caught only because it is listed here.
 /// `set_identities` takes only its own lock and never logs, so this is safe under [`IO`].
 fn publish_identity(record: Option<&Record>) {
-    plx_base::eventlog::scrub::set_identities(record.map(|r| vec![r.username.clone()]).unwrap_or_default());
+    plx_base::eventlog::scrub::set_identities(
+        record.map(|r| vec![r.username.clone(), r.account.api_key.clone()]).unwrap_or_default(),
+    );
 }
 
 fn parse(bytes: &[u8]) -> Option<Record> {

@@ -190,3 +190,16 @@ fn the_signed_in_username_is_redacted_from_the_log_and_released_on_sign_out() {
     account::clear();
     assert_eq!(scrub(), line, "sign-out withdraws it");
 }
+
+/// The API key has a recognisable shape only when it sits after a header or parameter name the
+/// scrubber knows, so the account publishes it as an identity too: a key that reaches a log line
+/// some other way (a URL, an error string echoing a request) is still cut.
+#[test]
+fn the_api_key_is_redacted_from_the_log_wherever_it_appears() {
+    let _c = Candidates::new("identity-key", 2);
+    plx_base::eventlog::scrub::set_identities(Vec::new());
+    assert_eq!(account::save(&record("Zx9QkeyMaterial77")), Ok(Saved::Durable));
+    let out = plx_base::eventlog::scrub::scrub_local("error echo: Zx9QkeyMaterial77 rejected");
+    assert!(!out.contains("Zx9QkeyMaterial77"), "{out}");
+    account::clear();
+}

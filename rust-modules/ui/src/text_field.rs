@@ -86,6 +86,7 @@ pub struct Look {
 pub struct TextField {
     size: i32,
     masked: bool,
+    /// The run last measured, or (masked) one mask per character of it: never a password.
     text: String,
     caret: usize,
     blank: bool,
@@ -116,10 +117,14 @@ impl TextField {
     /// Returns whether anything drawn changed.
     pub fn prepare(&mut self, text: &str, caret: usize, placeholder: &CStr, measure: &dyn Measure) -> bool {
         let (run, head) = run_and_head(text, caret);
-        if self.measured && self.text == run && self.caret == head.len() {
+        // What a change is judged against. A masked field draws only one mask per character, so it
+        // keeps the masks and never the typed text: the owner's buffer stays the ONE copy of a
+        // password, which the owner clears (`screens::setup` on sign-in).
+        let key = if self.masked { MASK.to_string().repeat(run.chars().count()) } else { run.to_owned() };
+        if self.measured && self.text == key && self.caret == head.len() {
             return false;
         }
-        self.text = run.to_owned();
+        self.text = key;
         self.caret = head.len();
         self.blank = run.is_empty();
         let shown = |s: &str| -> CString {
@@ -323,6 +328,23 @@ mod tests {
         // Byte 2 is inside `ä` (bytes 1..3), so the caret backs off to after `p`: one mask in.
         assert_eq!(field.head_w, Mono.width(&CString::new(mask.clone()).unwrap(), theme::size::TITLE, true));
         assert!(!field.run.to_str().unwrap().contains('p'));
+    }
+
+    /// A masked field keeps nothing of what was typed but its length: the owner's buffer is the
+    /// one copy of a password, and the owner can clear it. A copy cached here for change
+    /// detection outlived the sign-in that cleared the buffer (Setup's Connected phase never
+    /// re-prepares the form).
+    #[test]
+    fn a_masked_field_retains_no_plaintext_after_prepare() {
+        let mut field = TextField::new(theme::size::TITLE).masked();
+        let placeholder = CString::new("Password").unwrap();
+        assert!(field.prepare("hunter2", 7, &placeholder, &Mono));
+        assert!(!field.text.contains("hunter"), "plaintext cached: {:?}", field.text);
+        // A same-length edit draws the same masks, so it is not a change worth re-measuring…
+        assert!(!field.prepare("hunter3", 7, &placeholder, &Mono));
+        // …while a length or caret change still is.
+        assert!(field.prepare("hunter", 6, &placeholder, &Mono));
+        assert!(field.prepare("hunter", 3, &placeholder, &Mono));
     }
 
     #[test]

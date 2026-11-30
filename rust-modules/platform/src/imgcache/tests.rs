@@ -449,3 +449,47 @@ fn unavailable_storage_is_harmless_and_stats_do_not_initialize_it() {
     assert!(!cache.write_at(0, &poster(0), b"image"));
     assert_eq!(cache.stats().miss, 1);
 }
+
+/// The cache directories can be shared (`/media/developer` is made 0777 at every boot in
+/// Developer Mode), so another app can plant names in them. A symlink at `.probe` used to be
+/// followed with `O_TRUNC`, emptying whatever file it pointed at that this app may write, its
+/// account file included.
+#[test]
+fn a_symlink_planted_at_the_probe_name_truncates_nothing() {
+    let dir = TestDir::new();
+    let victim = dir.0.join("victim.json");
+    fs::write(&victim, b"{\"api_key\":\"K\"}").unwrap();
+    std::os::unix::fs::symlink(&victim, dir.0.join(".probe")).unwrap();
+    let _ = probe_dir(&dir.0);
+    assert_eq!(fs::read(&victim).unwrap(), b"{\"api_key\":\"K\"}", "the probe truncated its target");
+}
+
+/// A directory that is a symlink to somewhere else is not a cache directory to use.
+#[test]
+fn a_cache_directory_that_is_a_symlink_is_not_used() {
+    let dir = TestDir::new();
+    let real = dir.0.join("elsewhere");
+    fs::create_dir_all(&real).unwrap();
+    let link = dir.0.join("cache");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(!probe_dir(&link));
+}
+
+/// An entry is read only from a regular file this process owns, opened without following a link
+/// at its name: a FIFO swapped in after the metadata check would block a decode worker while it
+/// holds the index, and a symlink would read a file the cache never wrote.
+#[test]
+fn an_entry_that_is_a_fifo_or_a_symlink_is_not_read() {
+    let dir = TestDir::new();
+    let fifo = dir.0.join("fifo.img");
+    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let t = std::time::Instant::now();
+    assert!(read_file(&fifo, true).is_none());
+    assert!(t.elapsed() < std::time::Duration::from_secs(1), "the read blocked on a FIFO");
+    let target = dir.0.join("target");
+    fs::write(&target, b"bytes").unwrap();
+    let link = dir.0.join("link.img");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert!(read_file(&link, true).is_none());
+}

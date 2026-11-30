@@ -9,8 +9,8 @@
 //! canonical DB8 helper is not used yet: its schema has one protected auth slot and the Plex
 //! session still owns it. When the Plex session is removed this account moves into that slot.
 //!
-//! Every function here BLOCKS on the filesystem. Boot reads it before the frame scope; everything
-//! else calls it from a worker.
+//! Every function here BLOCKS on the filesystem, and every production caller runs it on a worker
+//! (`app::dispatcharr`'s `spawn_small` jobs), never on the frame thread.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -162,7 +162,11 @@ fn read_owned(path: &Path) -> Result<Option<Vec<u8>>, ()> {
 /// [`read_owned`] with the caller's own size bound.
 pub(super) fn read_owned_up_to(path: &Path, max: u64) -> Result<Option<Vec<u8>>, ()> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path) {
+    // O_NONBLOCK: some candidates are shared directories, and a FIFO planted at the name must not
+    // block the open until a writer comes (none does); it is refused just below. It changes
+    // nothing for a regular file.
+    let flags = libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(()),
@@ -184,6 +188,10 @@ pub(super) fn read_owned_up_to(path: &Path, max: u64) -> Result<Option<Vec<u8>>,
     }
     let mut bytes = Vec::new();
     file.take(max + 1).read_to_end(&mut bytes).map_err(|_| ())?;
+    // The file can grow between the metadata and the read; the bound is on what was read.
+    if bytes.len() as u64 > max {
+        return Err(());
+    }
     Ok(Some(bytes))
 }
 

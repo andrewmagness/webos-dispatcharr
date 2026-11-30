@@ -12,6 +12,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -568,8 +569,10 @@ impl Index {
         self.lru.insert((entry.order, name.into()));
         if now.duration_since(entry.touched).unwrap_or_default() >= TOUCH_AFTER {
             if let Some(root) = &self.root {
+                // Only the mtime is written, but still never through a link or onto a FIFO.
                 if File::options()
                     .write(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
                     .open(root.join(name))
                     .and_then(|f| f.set_modified(now))
                     .is_ok()
@@ -583,15 +586,16 @@ impl Index {
 
 fn read_file(path: &Path, legacy: bool) -> Option<(Vec<u8>, u64)> {
     let max = MAX_FILE + if legacy { 0 } else { HEADER_LEN };
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > max as u64 {
+    // One descriptor for the check and the read: not following a link at the name, not blocking
+    // on a FIFO, and only a regular file this process owns (`open_owned_regular`). Checking the
+    // path's metadata and then opening the path again left a window for a swap between the two.
+    let (file, meta) = plx_base::atomic_file::open_owned_regular(path).ok()?;
+    if meta.len() == 0 || meta.len() > max as u64 {
         return None;
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    // The bound also holds if another process replaced/grew the file after metadata().
-    File::open(path)
-        .ok()?
-        .take((max + 1) as u64)
+    // The bound also holds if another process grew the file after the metadata was read.
+    file.take((max + 1) as u64)
         .read_to_end(&mut bytes)
         .ok()?;
     if bytes.is_empty() || bytes.len() > max {
@@ -630,15 +634,30 @@ fn cache_name(name: &str) -> bool {
         .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Whether `path` can be the cache directory: created if missing, a real directory (not a symlink
+/// to one) that this process owns, and writable.
+///
+/// The candidates can be shared directories (`/media/developer` is made 0777 at every boot in
+/// Developer Mode), so another app can plant names in them. Nothing here follows a link: a
+/// leftover `.probe` is unlinked (which never follows), then created with `O_EXCL | O_NOFOLLOW`.
+/// The old probe opened `.probe` with `O_CREAT | O_TRUNC` and followed a planted symlink, which
+/// emptied whatever file it named that this app could write, its account file included.
 fn probe_dir(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
     if fs::create_dir_all(path).is_err() {
         return false;
     }
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_dir() && m.uid() == unsafe { libc::geteuid() } => {}
+        _ => return false,
+    }
     let probe = path.join(".probe");
+    let _ = fs::remove_file(&probe);
     let ok = OpenOptions::new()
-        .create(true)
-        .truncate(true)
         .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&probe)
         .is_ok();
     let _ = fs::remove_file(probe);

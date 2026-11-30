@@ -203,3 +203,25 @@ fn the_api_key_is_redacted_from_the_log_wherever_it_appears() {
     assert!(!out.contains("Zx9QkeyMaterial77"), "{out}");
     account::clear();
 }
+
+/// The candidates include shared directories (`/tmp/<id>/` is 1777, `/media/developer` 0777 in
+/// Developer Mode), so another app can plant a FIFO at an account path. Opening it without
+/// `O_NONBLOCK` blocked until a writer came, which none ever does: Setup sat on Loading forever.
+#[test]
+fn a_fifo_at_the_account_path_is_refused_without_blocking() {
+    let c = Candidates::new("fifo", 1);
+    let path = c.paths[0].clone();
+    let cpath = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = tx.send(matches!(account::load(), Loaded::Unreadable));
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(2));
+    if got.is_err() {
+        // Unblock the reader so the test can end, then fail it.
+        let _ = std::fs::OpenOptions::new().write(true).open(&path);
+    }
+    let _ = worker.join();
+    assert_eq!(got, Ok(true), "the account load blocked on a FIFO, or did not refuse it");
+}

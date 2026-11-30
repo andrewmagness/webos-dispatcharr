@@ -414,7 +414,7 @@ fn replace_quoted_value(s: &str, key: &str, close: char, placeholder: &str) -> S
 ///   log is written a few times a second, so that is a syscall storm for a string rewrite.
 ///
 /// So the list is PUSHED here by the account layer (`plx_dispatcharr::dispatcharr::account`, the
-/// signed-in username) via [`set_identities`] whenever it changes, and
+/// signed-in username and the API key) via [`set_identities`] whenever it changes, and
 /// read under a short-lived lock this module owns end to end. Nothing inside that lock logs, so
 /// there is no cycle to re-create.
 ///

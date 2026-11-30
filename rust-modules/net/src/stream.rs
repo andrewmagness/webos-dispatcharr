@@ -269,7 +269,8 @@ pub const HTTP_READ_DEADLINE: c_int = -2;
 
 /// Internal read result for a caller whose [`Checkpoint`] answered
 /// [`Flow::Stop`](plx_base::checkpoint::Flow::Stop). Distinct from `-1` and [`HTTP_READ_DEADLINE`]: it is neither a
-/// transport failure nor a clock this module owns, so nothing here redials or closes on it.
+/// transport failure nor a clock this module owns, so nothing here redials on it, and nothing
+/// closes on it except a stop part-way through a chunk-size line (see [`http_read_until`]).
 pub const HTTP_READ_STOPPED: c_int = -3;
 
 /// What ended a [`wait_fd`].
@@ -1682,8 +1683,9 @@ fn body_take(remain: i64, cap: usize) -> usize {
 /// projection of its playhead-funded reserve and classifies whichever clock actually fired.
 ///
 /// `checkpoint` is consulted only when this read would block for fresh bytes (buffered bytes and a
-/// proven end are returned without asking); a stop returns [`HTTP_READ_STOPPED`] with the socket
-/// and any partial chunk framing left as they were.
+/// proven end are returned without asking); a stop returns [`HTTP_READ_STOPPED`] with the stream
+/// resumable, except part-way through a chunk-size line: those digits are not kept across calls,
+/// so the stream is closed there rather than read on as if the rest of the line were a size.
 pub fn http_read_until(
     hs: *mut HttpStream,
     dst: *mut c_uchar,

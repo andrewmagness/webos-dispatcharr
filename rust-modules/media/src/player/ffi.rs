@@ -174,8 +174,9 @@ impl plx_platform::tv::sink::VideoSink for StarfishSink {
 
     /// The exported windowId the seam holds, or an empty string when none was created. Diagnostics
     /// only (`app::diagnostics`): it answers "did the window this firmware needs ever exist?", which is the
-    /// first thing to check when webOS 5+ plays sound over a black screen. Points at the seam's own
-    /// long-lived buffer, so it is never NULL and never owned here. No token — it reads a static char[].
+    /// first thing to check when webOS 5+ plays sound over a black screen. A COPY of the seam's
+    /// `g_window_id`, which `create_window`/`destroy_window` rewrite, so it is never borrowed. No
+    /// token: it only reads the static char[].
     #[inline]
     fn window_id(&self) -> String {
         // SAFETY: never NULL and always NUL-terminated (`g_window_id` is a zero-initialised

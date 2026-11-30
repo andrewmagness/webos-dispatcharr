@@ -1,6 +1,27 @@
 {
- "generated": "2026-11-29T13:32:20Z",
+ "generated": "2026-11-30T07:46:36Z",
  "metrics": [
+  {
+   "change30_pct": -6.1,
+   "change7_pct": -22.2,
+   "d30": 246.0,
+   "delta30": -15.0,
+   "delta7": -66.0,
+   "group": "ci",
+   "id": "pr_wait",
+   "kind": "wait",
+   "label": "PR CI wait",
+   "n_now": 7,
+   "n_prev": 38,
+   "now": 231,
+   "prev7": 297.0,
+   "shown": true,
+   "state": "flat",
+   "state30": "flat",
+   "threshold_abs": 90.0,
+   "threshold_pct": 25.0,
+   "unit": "s"
+  },
   {
    "change30_pct": -27.2,
    "change7_pct": 6.3,

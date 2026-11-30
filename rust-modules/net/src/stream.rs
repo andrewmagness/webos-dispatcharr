@@ -502,17 +502,21 @@ unsafe fn hs_getb(
     }
 }
 
-/// next chunk-size line (skips trailing CRLF + extensions). Some(0)=last chunk.
+/// next chunk-size line (skips trailing CRLF + extensions). Some(0)=last chunk, Some(-1)=a size
+/// no i64 holds (malformed framing; the caller refuses a negative size). `consumed` is set once a
+/// byte of the line has been taken, so a caller interrupted mid-line knows the framing is lost.
 unsafe fn hs_next_chunk(
     hs: &mut HttpStream,
     deadline: Option<Instant>,
     pacer: &mut Pacer,
+    consumed: &mut bool,
 ) -> Result<Option<i64>, c_int> {
     let mut b;
     loop {
         let Some(next) = hs_getb(hs, deadline, pacer)? else {
             return Ok(None);
         };
+        *consumed = true;
         b = next;
         if b != b'\r' && b != b'\n' {
             break;
@@ -527,7 +531,12 @@ unsafe fn hs_next_chunk(
             b'A'..=b'F' => (b - b'A' + 10) as i64,
             _ => break,
         };
-        sz = sz * 16 + d;
+        // Checked: sixteen or more hex digits wrapped in release (a garbage size, or 0 read as
+        // the last chunk) and panicked inside an AVIO callback in a test build.
+        let Some(next) = sz.checked_mul(16).and_then(|v| v.checked_add(d)) else {
+            return Ok(Some(-1));
+        };
+        sz = next;
         any = true;
         match hs_getb(hs, deadline, pacer)? {
             Some(x) => b = x,
@@ -1366,6 +1375,23 @@ fn http_open_with_timeouts(
     }
 }
 
+/// Whether the request line's parts and the caller's extra header block can be written as they are.
+/// A part may hold no control byte at all (a tab is a control byte too: none of them needs one).
+/// The extra block is header lines each ended by CRLF: a tab is allowed inside a value, a bare CR
+/// or LF and an empty line (which would end the header block early) are not.
+fn request_parts_are_clean(parts: &[&str], extra: &str) -> bool {
+    if parts.iter().any(|p| p.bytes().any(|b| b < 0x20 || b == 0x7f)) {
+        return false;
+    }
+    let Some(body) = extra.strip_suffix("\r\n").or(extra.is_empty().then_some("")) else {
+        return false;
+    };
+    body.is_empty()
+        || body.split("\r\n").all(|line| {
+            !line.is_empty() && line.bytes().all(|b| b == b'\t' || (b >= 0x20 && b != 0x7f))
+        })
+}
+
 unsafe fn perform_http_request(
     hs: &mut HttpStream,
     fd: c_int,
@@ -1391,12 +1417,20 @@ unsafe fn perform_http_request(
     };
     // `Host:` is the ORIGIN, never the address `connect_any` reached — see `host_header`.
     let host_hdr = host_header(host_s, port);
+    let ua = crate::net::user_agent().unwrap_or("DispatcharrTV");
+    // The path can carry the server's own data (a channel uuid), so nothing here may let a byte
+    // end a line early: a CR or LF in it would send what follows as an extra header or a second
+    // request. The request is refused before a byte of it is sent.
+    if !request_parts_are_clean(&[method, path_s, &host_hdr, ua], &extra_s) {
+        plx_base::eventlog::log("http: request refused: a control byte in its line or headers");
+        close_owned(hs);
+        return Err(HttpOpenError::Transport);
+    }
     // HTTP/1.1 keep-alive is the default; omitting Connection lets the server reuse this
     // socket for the next HLS segment instead of forcing a fresh TCP handshake each time.
     let req = format!(
-        "{method} {path_s} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: {ua}\r\n{accept}{extra_s}\r\n",
         // The app's own `User-Agent` (`net::set_user_agent`): a Dispatcharr names its clients by it.
-        ua = crate::net::user_agent().unwrap_or("DispatcharrTV")
+        "{method} {path_s} HTTP/1.1\r\nHost: {host_hdr}\r\nUser-Agent: {ua}\r\n{accept}{extra_s}\r\n",
     );
     let bytes = req.as_bytes();
     let mut off = 0usize;
@@ -1602,6 +1636,47 @@ pub fn http_read(hs: *mut HttpStream, dst: *mut c_uchar, n: c_int) -> c_int {
     http_read_until(hs, dst, n, None, &mut NoCheckpoint)
 }
 
+/// Consume the trailers after the last chunk for [`http_read_until`]: `0` once they end, the
+/// deadline or stop result with the stream untouched (resumable, see `chunk_left < 0`), or a
+/// transport error, which closes it.
+unsafe fn hs_finish_trailers_until(
+    hs: &mut HttpStream,
+    deadline: Option<Instant>,
+    pacer: &mut Pacer,
+) -> c_int {
+    match hs_skip_chunked_trailers(hs, deadline, pacer) {
+        Ok(()) => {
+            finish_body(hs);
+            0
+        }
+        Err(e) if e == HTTP_READ_DEADLINE || e == HTTP_READ_STOPPED => e,
+        Err(e) => {
+            hs.keep_alive = 0;
+            close_owned(hs);
+            e
+        }
+    }
+}
+
+/// How many of the `cap` bytes a caller asked for the body still has room for, `remain` (> 0)
+/// being what is left of it as the server framed it (`Content-Length` minus consumed, or the
+/// current chunk).
+///
+/// The comparison is done in `i64`, BEFORE anything is narrowed. The television is 32-bit, so a
+/// remainder narrowed to `usize` first keeps only its low 32 bits: exactly 4 GiB left read as 0,
+/// which ended the body there and reported a clean end of file (and any other remainder above
+/// 4 GiB read as whatever its low bits said). A 64-bit host never sees this, which is why it
+/// survived; the test below states the property on the values that broke it.
+fn body_take(remain: i64, cap: usize) -> usize {
+    if remain <= 0 {
+        0
+    } else if remain as u64 >= cap as u64 {
+        cap
+    } else {
+        remain as usize
+    }
+}
+
 /// [`http_read`] with an optional absolute wake. This is intentionally not expressed as a shorter
 /// socket option: `SO_RCVTIMEO` remains an inactivity bound, while ABR composes a current
 /// projection of its playhead-funded reserve and classifies whichever clock actually fired.
@@ -1625,32 +1700,20 @@ pub fn http_read_until(
         let hs = &mut *hs;
         let n = n as usize;
         if hs.chunked != 0 {
+            // `chunk_left < 0` means the last chunk has been read and the trailers are being
+            // consumed. Their progress lives in `hs.trailer_line_has_content`, so a deadline or a
+            // stop there is returned with the stream left as it is (the `HTTP_READ_STOPPED`
+            // contract) and the next call resumes them here.
             if hs.chunk_left < 0 {
-                match hs_skip_chunked_trailers(hs, deadline, pacer) {
-                    Ok(()) => {
-                        finish_body(hs);
-                        return 0;
-                    }
-                    Err(e) => {
-                        hs.keep_alive = 0;
-                        close_owned(hs);
-                        return e;
-                    }
-                }
+                return hs_finish_trailers_until(hs, deadline, pacer);
             }
             if hs.chunk_left <= 0 {
-                match hs_next_chunk(hs, deadline, pacer) {
-                    Ok(Some(0)) => match hs_skip_chunked_trailers(hs, deadline, pacer) {
-                        Ok(()) => {
-                            finish_body(hs);
-                            return 0;
-                        }
-                        Err(e) => {
-                            hs.keep_alive = 0;
-                            close_owned(hs);
-                            return e;
-                        }
-                    },
+                let mut consumed = false;
+                match hs_next_chunk(hs, deadline, pacer, &mut consumed) {
+                    Ok(Some(0)) => {
+                        hs.chunk_left = -1;
+                        return hs_finish_trailers_until(hs, deadline, pacer);
+                    }
                     Ok(Some(cs)) => {
                         if cs < 0 {
                             hs.keep_alive = 0;
@@ -1659,11 +1722,23 @@ pub fn http_read_until(
                         }
                         hs.chunk_left = cs;
                     }
-                    Err(e) => return e,
+                    // Nothing of the size line taken yet: the stream is exactly as it was.
+                    Err(e) if !consumed => return e,
+                    // Part of a size line is gone (its digits are not kept across calls), so the
+                    // framing cannot be resumed. The stream is closed rather than left to read
+                    // the rest of that line as a size.
+                    Err(e) => {
+                        hs.keep_alive = 0;
+                        close_owned(hs);
+                        return e;
+                    }
+                    // EOF where a chunk-size line belongs: the body was cut off before its last
+                    // chunk. That is a truncated transfer, not an end, the same answer the drain
+                    // path gives.
                     Ok(None) => {
                         hs.keep_alive = 0;
                         close_owned(hs);
-                        return 0;
+                        return -1;
                     }
                 }
             }
@@ -1726,12 +1801,12 @@ pub fn http_read_until(
         }
         let mut n = n;
         if hs.content_length >= 0 {
-            let remain = (hs.content_length - hs.consumed).max(0) as usize;
-            if remain == 0 {
+            let remain = hs.content_length - hs.consumed;
+            if remain <= 0 {
                 finish_body(hs);
                 return 0;
             }
-            n = n.min(remain);
+            n = body_take(remain, n);
         }
         // serve buffered body first
         if (hs.bpos as usize) < (hs.blen as usize) {
@@ -1991,7 +2066,8 @@ pub fn http_drain_available(hs: *mut HttpStream, dst: &mut [u8]) -> c_int {
                 }
             }
             // Size line is in `buf`. Deadline-now keeps `hs_next_chunk` from `recv`.
-            match hs_next_chunk(hs, Some(Instant::now()), &mut Pacer::new(&mut NoCheckpoint)) {
+            let mut consumed = false;
+            match hs_next_chunk(hs, Some(Instant::now()), &mut Pacer::new(&mut NoCheckpoint), &mut consumed) {
                 Ok(Some(0)) => {
                     hs.chunk_left = -1;
                     return hs_finish_chunked_trailers_dontwait(hs);
@@ -2014,19 +2090,19 @@ pub fn http_drain_available(hs: *mut HttpStream, dst: &mut [u8]) -> c_int {
             }
         }
         let remain = if hs.chunked != 0 {
-            hs.chunk_left.max(0) as usize
+            hs.chunk_left
         } else if hs.content_length >= 0 {
-            (hs.content_length - hs.consumed).max(0) as usize
+            hs.content_length - hs.consumed
         } else {
-            dst.len()
+            i64::MAX
         };
-        if remain == 0 {
+        if remain <= 0 {
             if hs.chunked == 0 {
                 finish_body(hs);
             }
             return 0;
         }
-        let want = dst.len().min(remain);
+        let want = body_take(remain, dst.len());
         let mut got = 0usize;
         let avail = (hs.blen as usize).saturating_sub(hs.bpos as usize);
         if avail > 0 {
@@ -2172,3 +2248,30 @@ mod chunked_drain_tests;
 #[cfg(test)]
 #[path = "stream_checkpoint_tests.rs"]
 mod checkpoint_tests;
+
+#[cfg(test)]
+mod body_take_tests {
+    use super::body_take;
+
+    /// The values that broke the 32-bit television: a remainder of exactly 4 GiB (and any other
+    /// multiple of it) narrowed to 0 there and ended the body. Whatever the pointer width, a
+    /// positive remainder must allow a positive take, bounded by the caller's buffer.
+    #[test]
+    fn a_remainder_of_4_gib_or_more_still_reads() {
+        for remain in [1i64 << 32, 2 << 32, (1 << 32) + 7, i64::MAX] {
+            assert_eq!(body_take(remain, 65536), 65536, "remain={remain}");
+        }
+        assert_eq!(body_take(100, 65536), 100);
+        assert_eq!(body_take(0, 65536), 0);
+        assert_eq!(body_take(-5, 65536), 0);
+        assert_eq!(body_take(1 << 32, 0), 0);
+    }
+
+    /// The old expression, evaluated as the television evaluates it (`usize` is 32 bits there),
+    /// is what the test above replaces. Kept as a statement of the defect, not of current code.
+    #[test]
+    fn the_old_narrowing_lost_a_4_gib_remainder_on_a_32_bit_target() {
+        let remain: i64 = 1 << 32;
+        assert_eq!(remain.max(0) as u32, 0);
+    }
+}

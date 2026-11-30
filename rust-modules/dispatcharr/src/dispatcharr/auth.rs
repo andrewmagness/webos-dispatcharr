@@ -19,7 +19,17 @@ pub struct SignedIn {
 
 /// Ask a server what it is. Needs no credential, so it is safe to send to any address typed.
 pub fn version(server: &Server) -> Result<ServerVersion, Error> {
-    match client::send(server, Method::Get, "/api/core/version/", Auth::None, None) {
+    version_with(server, client::Clock::Observe)
+}
+
+/// [`version`] for a discovery probe: the host is not the user's server, so its `Date` is not
+/// allowed to set the guide's clock.
+pub fn probe(server: &Server) -> Result<ServerVersion, Error> {
+    version_with(server, client::Clock::Ignore)
+}
+
+fn version_with(server: &Server, clock: client::Clock) -> Result<ServerVersion, Error> {
+    match client::send_with(server, Method::Get, "/api/core/version/", Auth::None, None, clock) {
         Ok(body) => client::parse("version", &body).map_err(|_| Error::NotDispatcharr),
         // Something answered HTTP but has no version document: not a Dispatcharr (or a far older
         // one than this client speaks to).

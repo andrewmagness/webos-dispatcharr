@@ -561,7 +561,9 @@ pub fn parse_http_date(text: &str) -> Option<i64> {
         "Jul" => 7, "Aug" => 8, "Sep" => 9, "Oct" => 10, "Nov" => 11, "Dec" => 12,
         _ => return None,
     };
-    let year: i64 = it.next()?.parse().ok()?;
+    // A real server's clock is in this range; outside it the civil-day arithmetic below could
+    // overflow (it runs inside libcurl's header callback, where a panic aborts the process).
+    let year: i64 = it.next()?.parse().ok().filter(|y| (1970..=9999).contains(y))?;
     let mut hms = it.next()?.split(':').map(|v| v.parse::<i64>().ok());
     let (h, m, sec) = (hms.next()??, hms.next()??, hms.next()??);
     if it.next()? != "GMT" || it.next().is_some() || hms.next().is_some() {

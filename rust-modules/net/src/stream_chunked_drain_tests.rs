@@ -467,3 +467,62 @@ fn drain_mid_body_eof_is_a_transport_error() {
         panic!("park-time mid-body FIN must surface as a drain error, not idle-done");
     });
 }
+
+/// Read a whole body through `http_read`, returning what arrived and the final result.
+fn read_to_end(hs: &mut HttpStream) -> (Vec<u8>, c_int) {
+    let mut body = Vec::new();
+    let mut b = [0u8; 64];
+    loop {
+        let n = http_read(hs, b.as_mut_ptr(), b.len() as c_int);
+        if n <= 0 {
+            return (body, n);
+        }
+        body.extend_from_slice(&b[..n as usize]);
+    }
+}
+
+/// A chunked body that ends at a chunk boundary, with no zero-size last chunk, is TRUNCATED: the
+/// server (or a proxy between) went away mid-body. Reporting it as a clean end hands the demuxer
+/// a short stream it believes is complete; the drain path already answers -1 for the same case.
+#[test]
+fn a_chunked_body_cut_at_a_chunk_boundary_is_an_error_not_an_end() {
+    let (port, srv) =
+        one_shot_server(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n".to_vec());
+    let (mut hs, rv) = open_against(port);
+    assert_eq!(rv, 0);
+    let (body, end) = read_to_end(&mut hs);
+    assert_eq!(body, b"hello");
+    assert_eq!(end, -1, "a missing last chunk must read as an error");
+    http_close(&mut *hs);
+    srv.join().unwrap();
+}
+
+/// A chunk size with more hex digits than an i64 holds wrapped (silently in release, a panic
+/// inside an AVIO callback in a test build). It is malformed framing and must be refused.
+#[test]
+fn a_chunk_size_beyond_i64_is_refused() {
+    let (port, srv) = one_shot_server(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\nhello\r\n0\r\n\r\n".to_vec(),
+    );
+    let (mut hs, rv) = open_against(port);
+    assert_eq!(rv, 0);
+    let (body, end) = read_to_end(&mut hs);
+    assert!(body.is_empty(), "{body:?}");
+    assert_eq!(end, -1);
+    http_close(&mut *hs);
+    srv.join().unwrap();
+}
+
+/// A size line cut off by EOF (`5` and then nothing) is not a chunk header.
+#[test]
+fn a_size_line_cut_off_by_eof_is_an_error() {
+    let (port, srv) =
+        one_shot_server(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0".to_vec());
+    let (mut hs, rv) = open_against(port);
+    assert_eq!(rv, 0);
+    let (body, end) = read_to_end(&mut hs);
+    assert_eq!(body, b"hello");
+    assert_eq!(end, -1);
+    http_close(&mut *hs);
+    srv.join().unwrap();
+}

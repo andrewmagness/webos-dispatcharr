@@ -10,6 +10,7 @@
 // uploads the result as a GL texture and tints it per state. Kept in C (like starfish.c)
 // so nanosvg is compiled by the NDK's ARM gcc — pure-Rust SVG crates pull heavy SIMD
 // deps that clash with this target's -neon / build-std constraints.
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,12 +42,19 @@ unsigned char *svg_rasterize_rgba(const char *svg, int len, int w, int h) {
     if (!img) return NULL;
 
     float sw = img->width, sh = img->height;
-    if (sw <= 0.0f || sh <= 0.0f) {
+    // `!(x > 0)` rather than `x <= 0`: a size parsed from `0e999` is NaN, which compares false
+    // with everything, and every coordinate the rasterizer then converts to an integer would be
+    // NaN too (undefined in C). An infinite size is refused for the same reason.
+    if (!(sw > 0.0f) || !(sh > 0.0f) || !isfinite(sw) || !isfinite(sh)) {
         nsvgDelete(img);
         return NULL;
     }
     float sx = (float)w / sw, sy = (float)h / sh;
     float scale = sx < sy ? sx : sy;                  // uniform fit
+    if (!(scale > 0.0f) || !isfinite(scale)) {
+        nsvgDelete(img);
+        return NULL;
+    }
     float tx = ((float)w - sw * scale) * 0.5f;        // center
     float ty = ((float)h - sh * scale) * 0.5f;
 

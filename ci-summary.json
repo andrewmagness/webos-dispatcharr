@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-01T06:44:54Z",
+ "generated": "2026-12-01T06:51:12Z",
  "metrics": [
   {
    "change30_pct": null,
@@ -170,9 +170,9 @@
    "id": "nightly|ARM build + gates / build + verify",
    "kind": "job",
    "label": "Nightly: ARM build + gates / build + verify",
-   "n_now": 2,
+   "n_now": 3,
    "n_prev": 0,
-   "now": 621.0,
+   "now": 649,
    "prev7": null,
    "shown": true,
    "state": "new",
@@ -298,9 +298,9 @@
    "id": "nightly|publish nightly prerelease",
    "kind": "job",
    "label": "Nightly: publish nightly prerelease",
-   "n_now": 2,
+   "n_now": 3,
    "n_prev": 0,
-   "now": 15.5,
+   "now": 16,
    "prev7": null,
    "shown": false,
    "state": "new",
@@ -340,9 +340,9 @@
    "id": "nightly|plan today's nightly",
    "kind": "job",
    "label": "Nightly: plan today's nightly",
-   "n_now": 2,
+   "n_now": 3,
    "n_prev": 0,
-   "now": 14.0,
+   "now": 13,
    "prev7": null,
    "shown": false,
    "state": "new",
@@ -380,7 +380,7 @@
    "group": "ci",
    "id": "nightly|ARM build + gates / build + verify",
    "label": "Nightly: ARM build + gates / build + verify",
-   "now": 621.0
+   "now": 649
   },
   {
    "group": "ci",
@@ -404,7 +404,7 @@
    "group": "ci",
    "id": "nightly|publish nightly prerelease",
    "label": "Nightly: publish nightly prerelease",
-   "now": 15.5
+   "now": 16
   }
  ],
  "slowest_local": [

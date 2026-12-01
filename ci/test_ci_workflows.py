@@ -613,5 +613,26 @@ class CiPathFilter(unittest.TestCase):
             self.assertEqual(len(catch_all), 1 if wf.name == "ci.yml" else 0, wf.name)
 
 
+
+class ExpressionSyntax(unittest.TestCase):
+    """GitHub parses `${{ ... }}` EVERYWHERE in a workflow file, comments inside a `run:` script
+    included, and an empty or unclosed one makes the whole file invalid. A workflow that does not
+    run on a pull request (release.yml) then fails only when someone dispatches it: v0.2.2's first
+    dispatch was refused with "An expression was expected" by a comment that quoted the syntax."""
+
+    def test_every_expression_has_a_body_and_a_close(self):
+        for wf in sorted(WORKFLOWS.glob("*.yml")):
+            # `text`, not `code`: GitHub does not skip comment lines, and a comment is where it broke.
+            raw = text(wf.name)
+            for m in re.finditer(r"\$\{\{", raw):
+                rest = raw[m.end():]
+                close = rest.find("}}")
+                line = raw.count("\n", 0, m.start()) + 1
+                with self.subTest(f"{wf.name}:{line}"):
+                    self.assertNotEqual(close, -1, "an expression that never closes")
+                    # An expression may span lines (ci.yml's checkout ref does); it may not be empty.
+                    self.assertTrue(rest[:close].strip(), "an empty expression")
+
+
 if __name__ == "__main__":
     unittest.main()

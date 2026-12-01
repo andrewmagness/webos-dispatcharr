@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-01T06:40:27Z",
+ "generated": "2026-12-01T06:42:53Z",
  "metrics": [
   {
    "change30_pct": null,
@@ -182,6 +182,69 @@
    "unit": "s"
   },
   {
+   "change30_pct": null,
+   "change7_pct": -17.3,
+   "d30": null,
+   "delta30": null,
+   "delta7": -22,
+   "group": "ci",
+   "id": "sim|macOS tests against bundled FFmpeg and ASS",
+   "kind": "job",
+   "label": "Simulator CI: macOS tests against bundled FFmpeg and ASS",
+   "n_now": 7,
+   "n_prev": 41,
+   "now": 105,
+   "prev7": 127,
+   "shown": true,
+   "state": "flat",
+   "state30": "new",
+   "threshold_abs": 30.0,
+   "threshold_pct": 20.0,
+   "unit": "s"
+  },
+  {
+   "change30_pct": null,
+   "change7_pct": -34.8,
+   "d30": null,
+   "delta30": null,
+   "delta7": -47,
+   "group": "ci",
+   "id": "sim|Linux simulator build + launch",
+   "kind": "job",
+   "label": "Simulator CI: Linux simulator build + launch",
+   "n_now": 7,
+   "n_prev": 41,
+   "now": 88,
+   "prev7": 135,
+   "shown": true,
+   "state": "better",
+   "state30": "new",
+   "threshold_abs": 30.0,
+   "threshold_pct": 20.0,
+   "unit": "s"
+  },
+  {
+   "change30_pct": null,
+   "change7_pct": -18.5,
+   "d30": null,
+   "delta30": null,
+   "delta7": -17,
+   "group": "ci",
+   "id": "sim|macOS simulator build + launch",
+   "kind": "job",
+   "label": "Simulator CI: macOS simulator build + launch",
+   "n_now": 7,
+   "n_prev": 41,
+   "now": 75,
+   "prev7": 92,
+   "shown": true,
+   "state": "flat",
+   "state30": "new",
+   "threshold_abs": 30.0,
+   "threshold_pct": 20.0,
+   "unit": "s"
+  },
+  {
    "change30_pct": -11.2,
    "change7_pct": -12.7,
    "d30": 589.0,
@@ -248,6 +311,27 @@
   },
   {
    "change30_pct": null,
+   "change7_pct": -6.2,
+   "d30": null,
+   "delta30": null,
+   "delta7": -1,
+   "group": "ci",
+   "id": "sim|Windows launcher syntax",
+   "kind": "job",
+   "label": "Simulator CI: Windows launcher syntax",
+   "n_now": 7,
+   "n_prev": 41,
+   "now": 15,
+   "prev7": 16,
+   "shown": false,
+   "state": "flat",
+   "state30": "new",
+   "threshold_abs": 30.0,
+   "threshold_pct": 20.0,
+   "unit": "s"
+  },
+  {
+   "change30_pct": null,
    "change7_pct": null,
    "d30": null,
    "delta30": null,
@@ -300,15 +384,27 @@
   },
   {
    "group": "ci",
-   "id": "nightly|publish nightly prerelease",
-   "label": "Nightly: publish nightly prerelease",
-   "now": 15.5
+   "id": "sim|macOS tests against bundled FFmpeg and ASS",
+   "label": "Simulator CI: macOS tests against bundled FFmpeg and ASS",
+   "now": 105
   },
   {
    "group": "ci",
-   "id": "nightly|plan today's nightly",
-   "label": "Nightly: plan today's nightly",
-   "now": 14.0
+   "id": "sim|Linux simulator build + launch",
+   "label": "Simulator CI: Linux simulator build + launch",
+   "now": 88
+  },
+  {
+   "group": "ci",
+   "id": "sim|macOS simulator build + launch",
+   "label": "Simulator CI: macOS simulator build + launch",
+   "now": 75
+  },
+  {
+   "group": "ci",
+   "id": "nightly|publish nightly prerelease",
+   "label": "Nightly: publish nightly prerelease",
+   "now": 15.5
   }
  ],
  "slowest_local": [

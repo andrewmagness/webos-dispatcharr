@@ -342,6 +342,79 @@ pub(crate) fn decode(ev: &[u8]) -> String {
     decode_text_at(ev, TEXT_OFF)
 }
 
+/// The event-log line for one keyboard or text event (`SDL_KEYDOWN`/`KEYUP` = 0x300/0x301,
+/// `SDL_TEXTEDITING`/`TEXTINPUT` = 0x302/0x303), written by `app::run`'s event ladder.
+///
+/// **It describes the event's SHAPE and never its payload.** It used to hex-dump the first 48
+/// bytes, which on the television are exactly the header plus the whole `text[32]` (the
+/// `inputSource` shift above puts the text at +16..+48). Every character typed into Setup,
+/// the password included, then sat hex-encoded in a 0640 log that the scrubber cannot read.
+/// What the dump was for is still answered:
+///
+/// - the IME pre-edit question (does the panel's word-prediction REPLACE reach us as
+///   `SDL_TEXTEDITING`, and with what span?) needs the event type, the pre-edit's
+///   `start`/`length`, and the text's byte count. It does not need the bytes.
+/// - the first 12 header bytes (type, timestamp, window id) stay in hex. Bytes 12..16 do not:
+///   they are the fork's `inputSource` on the television but the first four TEXT bytes in the
+///   stock layout, so on a firmware where the offset settled above is wrong they would be
+///   typed characters. Nothing at +12 or later is ever written out.
+/// - a key event keeps its decoded state, LG `wcode` and `sym`. In a RELEASE build a code that is
+///   an ASCII letter or digit is logged as `<alnum>`: on a USB keyboard such a code is a typed
+///   character, and a remote's navigation, OK, BACK and colour codes are none of those. A
+///   DEVELOPER build (`devtriggers`) logs every code as it is, plus the key event's first 32 raw
+///   bytes (`raw=`): a key event carries no text payload, and those bytes are what
+///   `docs/remote-keys.md` §7 (capturing a remote's codes) and `docs/webos5-port.md` §4 (the
+///   keyboard offsets on webOS 5) read. Text and pre-edit events never log their payload, in
+///   any build.
+pub(crate) fn describe_event(et: u32, ev: &[u8]) -> String {
+    describe_event_as(et, ev, !cfg!(feature = "devtriggers"))
+}
+
+/// [`describe_event`] with the release/developer choice made explicit, so both are testable.
+fn describe_event_as(et: u32, ev: &[u8], release: bool) -> String {
+    let shown = |v: u32| -> String {
+        if release && char::from_u32(v).is_some_and(|c| c.is_ascii_alphanumeric()) {
+            "<alnum>".to_string()
+        } else {
+            format!("0x{v:x}")
+        }
+    };
+    match et {
+        0x302 | 0x303 => {
+            let head = &ev[..12.min(ev.len())];
+            let hex: String = head.iter().map(|b| format!("{b:02x}")).collect();
+            let text = ev.get(TEXT_OFF..).unwrap_or(&[]);
+            let field = &text[..TEXT_CAP.min(text.len())];
+            let len = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+            if et == 0x303 {
+                format!("text type=0x{et:x} head={hex} len={len}")
+            } else {
+                // SDL_TextEditingEvent: `Sint32 start, length` follow `text[32]`.
+                let rd = |o: usize| {
+                    ev.get(o..o + 4)
+                        .map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+                        .unwrap_or(0)
+                };
+                let (start, span) = (rd(TEXT_OFF + TEXT_CAP), rd(TEXT_OFF + TEXT_CAP + 4));
+                format!("edit type=0x{et:x} head={hex} len={len} start={start} length={span}")
+            }
+        }
+        _ => {
+            let (state, wcode, sym) = crate::app::events::decode_key(ev);
+            let mut line = format!(
+                "key type=0x{et:x} state=0x{state:x} wcode={} sym={}",
+                shown(wcode),
+                shown(sym)
+            );
+            if !release {
+                let raw: String = ev[..32.min(ev.len())].iter().map(|b| format!("{b:02x}")).collect();
+                line.push_str(&format!(" raw={raw}"));
+            }
+            line
+        }
+    }
+}
+
 /// One `SDL_TEXTINPUT` event, straight off the wire. Called from `app.rs`'s event ladder.
 pub(crate) fn on_event(ev: &[u8]) {
     let s = decode(ev);
@@ -617,6 +690,47 @@ mod tests {
                 "{name} must survive as a replacement, got {got:?}"
             );
         }
+    }
+
+    /// **What the user types never reaches the event log, in any encoding.** The Setup screen's
+    /// password arrives as `SDL_TEXTINPUT`; the log is 0640 and readable by the app's group, and
+    /// the scrubber cannot recognise a hex dump. The line must carry the event's shape (type,
+    /// byte count, the pre-edit's start/length) and nothing of its payload.
+    #[test]
+    fn a_text_event_log_line_carries_no_payload_in_any_encoding() {
+        let secret = "hunter2!";
+        let hex: String = secret.bytes().map(|b| format!("{b:02x}")).collect();
+        for (et, release) in [(0x302u32, true), (0x303, true), (0x302, false), (0x303, false)] {
+            for off in [12usize, 16] {
+                let line = describe_event_as(et, &ev_with(off, secret.as_bytes()), release);
+                assert!(!line.contains(secret), "plaintext in {line:?}");
+                assert!(!line.contains(&hex), "hex payload in {line:?}");
+                assert!(!line.contains(&hex[..6]), "partial hex payload in {line:?}");
+            }
+        }
+        let line = describe_event(0x303, &encode_event(secret));
+        assert!(line.contains("len=8"), "byte count missing: {line:?}");
+    }
+
+    /// In a release build a printable key's symbol is a typed character (a USB keyboard on the
+    /// password field), so it is logged as a class; a navigation or LG remote key keeps its code,
+    /// which is what the line is for.
+    #[test]
+    fn a_key_event_log_line_hides_printable_symbols_and_keeps_remote_codes() {
+        let mut ev = [0u8; 128];
+        ev[0..4].copy_from_slice(&0x300u32.to_ne_bytes());
+        ev[20..24].copy_from_slice(&(b'q' as i32).to_ne_bytes());
+        let line = describe_event_as(0x300, &ev, true);
+        assert!(!line.contains("0x71"), "printable symbol leaked: {line:?}");
+        assert!(!line.contains("71000000"), "printable symbol leaked as raw: {line:?}");
+        assert!(!line.contains("raw="), "a release build logs no raw key bytes: {line:?}");
+        ev[20..24].copy_from_slice(&0x4000_0052i32.to_ne_bytes()); // SDLK_UP
+        let line = describe_event_as(0x300, &ev, true);
+        assert!(line.contains("0x40000052"), "remote key code missing: {line:?}");
+        // A developer build keeps what the remote-capture recipe reads: every code, and the raw
+        // bytes of the event (which hold no text payload).
+        let dev = describe_event_as(0x300, &ev, false);
+        assert!(dev.contains(" raw=") && dev.contains("52000040"), "{dev:?}");
     }
 
     /// The other edge of the same cut: a commit ORPHANED from its lead byte — the remainder of a

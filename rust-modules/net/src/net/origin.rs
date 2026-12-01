@@ -273,9 +273,10 @@ struct Parts<'a> {
 
 impl<'a> Parts<'a> {
     fn of(url: &'a str) -> Parts<'a> {
+        // A scheme is case-insensitive (RFC 3986 §3.1).
         let (scheme, scheme_known, rest) = match url.split_once("://") {
-            Some(("http", r)) => (Scheme::Http, true, r),
-            Some(("https", r)) => (Scheme::Https, true, r),
+            Some((sc, r)) if sc.eq_ignore_ascii_case("http") => (Scheme::Http, true, r),
+            Some((sc, r)) if sc.eq_ignore_ascii_case("https") => (Scheme::Https, true, r),
             // A scheme we do not speak. The authority is still readable, so `split` can go on;
             // `parse` refuses on `scheme_known`.
             Some((_, r)) => (Scheme::Http, false, r),
@@ -293,7 +294,10 @@ impl<'a> Parts<'a> {
         // the BRACKETED spelling — right for an authority, wrong for the resolver node this
         // produces, and precisely the confusion the module doc's bracket rule exists to end.
         let (host, port_txt) = match auth.strip_prefix('[').and_then(|r| r.split_once(']')) {
-            Some((h, after)) => (h, after.strip_prefix(':')),
+            // After the `]` comes `:port` or nothing. Anything else is handed on as an
+            // unreadable port, so `parse` refuses it rather than dropping it unseen.
+            Some((h, after)) if after.is_empty() => (h, None),
+            Some((h, after)) => (h, Some(after.strip_prefix(':').unwrap_or(after))),
             None => match auth.split_once(':') {
                 Some((h, p)) => (h, Some(p)),
                 None => (auth, None),
@@ -331,6 +335,29 @@ fn is_v6_literal(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// A scheme is case-insensitive (RFC 3986 §3.1): `HTTPS://` is TLS on 443, not plaintext on
+    /// 80, which is what the case-sensitive match made it, so a TLS root-store latch was filed
+    /// under the wrong key.
+    #[test]
+    fn the_scheme_is_read_without_regard_to_case() {
+        let o = Origin::parse("HTTPS://tv.example.com/x").expect("an upper-case scheme parses");
+        assert!(o.is_tls());
+        assert_eq!(o.port(), 443);
+        assert!(Origin::parse("Http://tv.example.com/").is_some_and(|o| !o.is_tls() && o.port() == 80));
+    }
+
+    /// Text after a bracketed v6 literal's `]` is either `:port` or nothing. Anything else was
+    /// silently dropped (`[::1]@evil.example` read as `::1`), so the origin named a host the
+    /// URL's other readers would not.
+    #[test]
+    fn text_after_a_v6_bracket_that_is_not_a_port_is_refused() {
+        for bad in ["http://[::1]@evil.example/", "http://[::1]junk/", "http://[::1]:80x/"] {
+            assert!(Origin::parse(bad).is_none(), "{bad}");
+        }
+        assert!(Origin::parse("http://[::1]/").is_some());
+        assert!(Origin::parse("http://[::1]:9191/").is_some());
+    }
     use super::*;
 
     /// `parse_with_port` takes the caller's fallback for a URL that writes no port, keeps a port the

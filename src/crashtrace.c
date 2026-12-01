@@ -119,7 +119,7 @@ static void emit(const struct plx_sbuf *b) {
 /* Static, because signal context has no business allocating and the stack is the one resource a
  * SIGSEGV may have just exhausted. */
 static char maps_chunk[4096];
-static char maps_line[512];
+static char maps_line[512 + 1]; /* + the terminator the reader adds */
 static char rec_buf[1024];
 
 /* One /proc/self/maps line: emit it as `at:` when it contains the PC or the LR, and as `bin:`
@@ -165,13 +165,20 @@ void plx_crash_scan_maps_file(const char *path, unsigned long pc, unsigned long 
             char c = maps_chunk[i];
             /* An over-long line is TRUNCATED rather than dropped: the fields that matter (the
              * range, and the path's tail) are worth having even without the middle. */
-            if (held < sizeof maps_line) maps_line[held++] = c;
+            /* One byte is kept back for a terminator: `plx_parse_hex` scans to the first non-hex
+             * byte rather than to `held`, so an unterminated line could run on into a previous,
+             * longer line's bytes (or, for a line of nothing but hex, past the buffer). */
+            if (held < sizeof maps_line - 1) maps_line[held++] = c;
             if (c != '\n') continue;
+            maps_line[held] = 0;
             emit_map_line(maps_line, held, pc, lr);
             held = 0;
         }
     }
-    if (held) emit_map_line(maps_line, held, pc, lr);
+    if (held) {
+        maps_line[held] = 0;
+        emit_map_line(maps_line, held, pc, lr);
+    }
     close(m);
 }
 

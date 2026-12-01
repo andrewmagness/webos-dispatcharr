@@ -32,6 +32,7 @@ The database (~317 MB unpacked) is fetched once into ~/.cache/dispatcharrtv/fwsy
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -46,6 +47,9 @@ from pathlib import Path
 FWSYM_TAG = "v20260731-e1bb0c0"
 FWSYM_DEB = "webosbrew-toolbox-fw-symbols_0.4.0-1_arm64.deb"
 FWSYM_URL = f"https://github.com/webosbrew/dev-toolbox-cli/releases/download/{FWSYM_TAG}/{FWSYM_DEB}"
+# The same file, and so the same digest, that `.github/workflows/ci.yml` pins for this tag. A
+# download is checked against it before anything is unpacked from it.
+FWSYM_SHA256 = "639721a0c2248b13e5984930b53729cc201f022725954086aca35e2ccae515b5"
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = REPO / "pkg" / "dispatcharrtv"
@@ -82,6 +86,10 @@ def ensure_db(db_arg):
         except Exception as e:  # noqa: BLE001 - any failure here is the same user-facing problem
             die(f"could not download {FWSYM_URL}: {e}\n"
                 f"        Fetch it by hand and re-run, or pass --db <extracted data dir>.")
+    got = hashlib.sha256(deb.read_bytes()).hexdigest()
+    if got != FWSYM_SHA256:
+        deb.unlink(missing_ok=True)
+        die(f"{deb.name} has sha256 {got}, not the pinned {FWSYM_SHA256}; refusing to unpack it")
     print("extracting...", file=sys.stderr)
     work = CACHE / "unpack"
     shutil.rmtree(work, ignore_errors=True)
@@ -89,7 +97,18 @@ def ensure_db(db_arg):
     # A .deb is an `ar` archive; macOS ships `ar`, and its data member is tar.xz.
     subprocess.run(["ar", "x", str(deb), "data.tar.xz"], cwd=work, check=True)
     with tarfile.open(work / "data.tar.xz") as tf:
-        tf.extractall(work)  # noqa: S202 - first-party package from a pinned release URL
+        # The "data" filter refuses absolute paths, `..`, links out of `work` and device nodes
+        # (Python 3.12+, and the 3.8-3.11 security releases). Where it does not exist, the same
+        # refusal is made by hand: a member that would land outside `work` stops the unpack.
+        if hasattr(tarfile, "data_filter"):
+            tf.extractall(work, filter="data")
+        else:
+            root = work.resolve()
+            for m in tf.getmembers():
+                dest = (work / m.name).resolve()
+                if (root not in dest.parents and dest != root) or m.issym() or m.islnk() or m.isdev():
+                    die(f"unsafe member in the symbol package: {m.name}")
+            tf.extractall(work)  # noqa: S202 - every member checked just above
     src = work / "usr" / "share" / "webosbrew" / "compat-checker" / "data"
     if not src.is_dir():
         die(f"unexpected package layout: {src} missing")

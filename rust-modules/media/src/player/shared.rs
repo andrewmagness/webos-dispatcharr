@@ -1326,12 +1326,16 @@ impl Shared {
         if let NativeSessionPhase::Abandoned { epoch: abandoned } = state.phase {
             // The release of an abandoned object needs its own UNLOADCOMPLETED evidence; nothing
             // else from that object may reach the process-long state a later session will own.
+            // That includes the event's own handler: it counts into `dg_cb_count`, may capture a
+            // media id and may mark a Load completed, all of which `reset_session` has already
+            // handed to the next session. The phase change below IS the evidence the reap waits
+            // for, so the handler is not run.
             if epoch == 0 || abandoned != epoch || class != NativeEventClass::UnloadCompleted {
                 return None;
             }
-            let result = event();
+            drop(event);
             state.phase = NativeSessionPhase::Unloaded { epoch };
-            return Some(result);
+            return None;
         }
         let NativeSessionPhase::Active {
             epoch: active,
@@ -2323,6 +2327,21 @@ pub enum Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An abandoned Load's UnloadCompleted is the evidence that retires it, and nothing else: its
+    /// handler used to run in full, so a callback from the PREVIOUS native object counted into
+    /// the next session's diagnostics and could capture its media id or mark its Load completed.
+    #[test]
+    fn an_abandoned_objects_unload_retires_it_without_running_its_handler() {
+        let shared = Shared::new();
+        let epoch = shared.begin_native_session().expect("idle begins");
+        assert!(shared.abandon_native_session(epoch));
+        let ran = std::cell::Cell::new(false);
+        shared.with_native_session(epoch, NativeEventClass::UnloadCompleted, 23, || ran.set(true));
+        assert!(!ran.get(), "the abandoned object's handler ran into the next session's state");
+        let phase = shared.native_session.lock().unwrap().phase;
+        assert_eq!(phase, NativeSessionPhase::Unloaded { epoch }, "the release evidence still lands");
+    }
 
     #[test]
     fn user_hold_is_inside_the_automatic_transition_authority() {

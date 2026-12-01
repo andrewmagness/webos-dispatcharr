@@ -855,8 +855,10 @@ every thin back-edge with `file:line` (the work list for breaking it up); `--dot
   the mechanism for viewing content is that call sites do not write it, pinned by a test that greps
   the tree — see `no_log_call_site_interpolates_viewing_content`. Adding a `log(&format!(…))` that
   interpolates an item title, a search query or subtitle text will fail `make check`.
-  Identities come from `dispatcharr::account` (load, save and clear publish the username to
-  `scrub::set_identities`), PUSHED rather than pulled; the scrubber must
+  Identities come from `dispatcharr::account` (load, save and clear publish the username AND the
+  API key to `scrub::set_identities`: a key is recognisable after a header or parameter name the
+  scrubber knows, but one echoed any other way is caught only because it is listed), PUSHED rather
+  than pulled; the scrubber must
   never call `session::peek()` from the log path — it is now cache-served, with a refresh queued to
   `storage_worker` and no direct file I/O, but worker startup holds `storage_worker::SHARED` across
   `task::spawn`, whose refusal logs. A `peek()` that schedules a refresh from that log tries to take
@@ -1507,7 +1509,8 @@ detection and correction (`live_codec_correction`) are bypassed and a regression
 green.
 
 - **Event log:** the app writes `dispatcharrtv-events.log` in its runtime root on the TV (LS2/ACB/
-  Starfish replies, feed stats, seek/bind steps, key raw bytes, crash tracer) — `/tmp` for the
+  Starfish replies, feed stats, seek/bind steps, key/text event shapes, crash tracer; a key line's
+  raw bytes only in a `devtriggers` build, and never the text that was typed) — `/tmp` for the
   stable install, `/tmp/<app id>` for a flavoured one; `make -s print-eventlog FLAVOR=<f>` resolves
   it. `make run` fetches it automatically; it's the primary debugging surface. stderr goes to
   `dispatcharrtv-stderr.log` beside it. **Its FIRST line names the install** —

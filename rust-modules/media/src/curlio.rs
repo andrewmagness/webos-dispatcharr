@@ -1274,7 +1274,8 @@ impl CurlSource {
         self.size = if self.xfer.range_total >= 0 {
             self.xfer.range_total
         } else if self.xfer.body_len >= 0 {
-            at + self.xfer.body_len
+            // A server-chosen Content-Length can be large enough to overflow; that is no size.
+            at.checked_add(self.xfer.body_len).unwrap_or(-1)
         } else {
             -1
         };

@@ -454,3 +454,89 @@ fn now_is_the_device_clock_when_the_server_agrees_or_is_silent() {
     assert!((super::api::unix_now() - super::clock::device_now()).abs() <= 1);
     super::clock::reset_for_test();
 }
+
+/// Only a server's ANSWER sets the clock. An error page's `Date` (a reverse proxy, a 404 from
+/// something that is not a Dispatcharr) is not evidence about the server the guide will ask.
+#[test]
+fn an_error_response_does_not_move_now() {
+    if !curl_ready() {
+        return;
+    }
+    let _serial = plx_base::testlock::serial();
+    super::clock::reset_for_test();
+    let (server, _) = super::test_double::spawn_dated(Some("Mon, 17 Oct 2033 08:25:21 GMT"), |_, _| {
+        (404, String::new())
+    });
+    let _ = auth::version(&server);
+    let device = super::clock::device_now();
+    assert!((super::api::unix_now() - device).abs() <= 5, "a 404's Date moved the guide's now");
+    super::clock::reset_for_test();
+}
+
+/// Discovery asks every host on the LAN's private ranges what it is. Whatever answers there,
+/// Dispatcharr or not, is not yet the user's server, so its `Date` must not set the guide's clock.
+#[test]
+fn a_discovery_probe_does_not_move_now() {
+    if !curl_ready() {
+        return;
+    }
+    let _serial = plx_base::testlock::serial();
+    super::clock::reset_for_test();
+    let (server, _) = super::test_double::spawn_dated(Some("Mon, 17 Oct 2033 08:25:21 GMT"), |path, _| {
+        if path.starts_with("/api/core/version") {
+            (200, r#"{"version":"0.32.0","timestamp":null}"#.to_owned())
+        } else {
+            (404, String::new())
+        }
+    });
+    let addr: std::net::SocketAddr = server.base().trim_start_matches("http://").parse().unwrap();
+    let _ = super::discover::identify(addr);
+    let device = super::clock::device_now();
+    assert!((super::api::unix_now() - device).abs() <= 5, "a discovery probe moved the guide's now");
+    super::clock::reset_for_test();
+}
+
+/// A `Date` whose year is absurd is no date: the civil-day arithmetic overflowed on it (wrapping
+/// in release, a panic in a test build, inside libcurl's header callback).
+#[test]
+fn an_absurd_http_date_year_is_no_date() {
+    for d in [
+        "Mon, 17 Oct 99999999999999999 08:25:21 GMT",
+        "Mon, 17 Oct -5 08:25:21 GMT",
+        "Mon, 17 Oct 1969 08:25:21 GMT",
+        "Mon, 17 Oct 10000 08:25:21 GMT",
+    ] {
+        assert_eq!(plx_net::net::parse_http_date(d), None, "{d}");
+    }
+    assert!(plx_net::net::parse_http_date("Mon, 17 Oct 2033 08:25:21 GMT").is_some());
+}
+
+/// A channel uuid is the server's data and becomes one path segment, never a path or a header.
+#[test]
+fn a_hostile_channel_uuid_stays_one_path_segment() {
+    let server = Server::parse("192.168.1.10").unwrap();
+    let account = Account { server, api_key: "K".into() };
+    let mut ch: Channel = serde_json::from_str(
+        r#"{"id":1,"uuid":"x","name":"n","channel_number":1.0,"channel_group_id":null,"logo_id":null}"#,
+    )
+    .unwrap();
+    for (uuid, want) in [
+        ("0b6c1c1e-0000-4000-8000-000000000009", "/proxy/ts/stream/0b6c1c1e-0000-4000-8000-000000000009"),
+        ("../../api/keys", "/proxy/ts/stream/..%2F..%2Fapi%2Fkeys"),
+        ("a\r\nX-Injected: 1", "/proxy/ts/stream/a%0D%0AX-Injected%3A%201"),
+        ("..", "/proxy/ts/stream/%2E%2E"),
+        ("q?x#y", "/proxy/ts/stream/q%3Fx%23y"),
+    ] {
+        ch.uuid = uuid.into();
+        let url = account.stream_url(&ch);
+        assert!(url.ends_with(want), "{uuid:?} -> {url}");
+    }
+}
+
+/// A negative field is not a time: the guide would place the programme an hour or a day early.
+#[test]
+fn a_negative_iso8601_field_is_no_time() {
+    for bad in ["2024-02-29T-1:00:00Z", "2024-02-29T00:-1:00Z", "2024-02-29T00:00:-1Z", "-024-02-29T00:00:00Z"] {
+        assert_eq!(parse_iso8601(bad), None, "{bad}");
+    }
+}

@@ -190,3 +190,38 @@ fn the_signed_in_username_is_redacted_from_the_log_and_released_on_sign_out() {
     account::clear();
     assert_eq!(scrub(), line, "sign-out withdraws it");
 }
+
+/// The API key has a recognisable shape only when it sits after a header or parameter name the
+/// scrubber knows, so the account publishes it as an identity too: a key that reaches a log line
+/// some other way (a URL, an error string echoing a request) is still cut.
+#[test]
+fn the_api_key_is_redacted_from_the_log_wherever_it_appears() {
+    let _c = Candidates::new("identity-key", 2);
+    plx_base::eventlog::scrub::set_identities(Vec::new());
+    assert_eq!(account::save(&record("Zx9QkeyMaterial77")), Ok(Saved::Durable));
+    let out = plx_base::eventlog::scrub::scrub_local("error echo: Zx9QkeyMaterial77 rejected");
+    assert!(!out.contains("Zx9QkeyMaterial77"), "{out}");
+    account::clear();
+}
+
+/// The candidates include shared directories (`/tmp/<id>/` is 1777, `/media/developer` 0777 in
+/// Developer Mode), so another app can plant a FIFO at an account path. Opening it without
+/// `O_NONBLOCK` blocked until a writer came, which none ever does: Setup sat on Loading forever.
+#[test]
+fn a_fifo_at_the_account_path_is_refused_without_blocking() {
+    let c = Candidates::new("fifo", 1);
+    let path = c.paths[0].clone();
+    let cpath = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _ = tx.send(matches!(account::load(), Loaded::Unreadable));
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(2));
+    if got.is_err() {
+        // Unblock the reader so the test can end, then fail it.
+        let _ = std::fs::OpenOptions::new().write(true).open(&path);
+    }
+    let _ = worker.join();
+    assert_eq!(got, Ok(true), "the account load blocked on a FIFO, or did not refuse it");
+}

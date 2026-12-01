@@ -329,7 +329,8 @@ which appears nowhere in this tree and is unbound.
   set may spell them differently or not send them at all;
 * the **account-menu and player-overflow rows** reach the same upload with the D-pad alone, which
   is the path that always works;
-* the app logs every press's raw 48 bytes unconditionally, and those lines are in the ring — so
+* the app logs every press with its decoded `wcode`/`sym` (hex; the colour keys' 486–489 are never
+  masked, and a developer build adds the raw bytes), and those lines are in the ring — so
   **the first successful upload by any route carries the answer**, and the feature bootstraps its
   own key binding. The recipe is `docs/remote-keys.md` §7, run through this bridge instead of over
   ssh.

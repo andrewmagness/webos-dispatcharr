@@ -94,6 +94,18 @@ pub(crate) fn send(
     auth: Auth<'_>,
     json_body: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
+    send_with(server, method, path, auth, json_body, Clock::Observe)
+}
+
+/// [`send`], saying whether the response may set the server clock.
+pub(crate) fn send_with(
+    server: &Server,
+    method: Method,
+    path: &str,
+    auth: Auth<'_>,
+    json_body: Option<&[u8]>,
+    clock: Clock,
+) -> Result<Vec<u8>, Error> {
     if !(net::global_init() && net::available()) {
         return Err(Error::Unreachable);
     }
@@ -120,13 +132,27 @@ pub(crate) fn send(
         Some(MAX_BODY),
     )
     .ok_or(Error::Unreachable)?;
-    if let Some(date) = net::last_response_date() {
-        super::clock::observe(date);
+    let outcome = Error::from_status(resp.status);
+    // Only an ANSWER is evidence about the server's clock: an error page may come from a proxy in
+    // front of it, or from something that is not a Dispatcharr at all.
+    if clock == Clock::Observe && outcome.is_none() {
+        if let Some(date) = net::last_response_date() {
+            super::clock::observe(date);
+        }
     }
-    match Error::from_status(resp.status) {
+    match outcome {
         None => Ok(resp.body),
         Some(err) => Err(err),
     }
+}
+
+/// Whether a request's response may set the server clock ([`super::clock`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Clock {
+    /// A request to the user's server: a 2xx `Date` corrects the guide's "now".
+    Observe,
+    /// A discovery probe of some host on the LAN, which is not (yet) the user's server.
+    Ignore,
 }
 
 /// Parse a 2xx body, naming the endpoint when it does not have the documented shape.

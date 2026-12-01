@@ -134,8 +134,10 @@ for the NDK build used here.
 ### 2.1 Vendored C source, compiled into `dispatcharrtv`
 
 **nanosvg** and **nanosvgrast** — Copyright (c) 2013-14 Mikko Mononen <memon@inside.org>
-Licence: **Zlib** (`licenses/Zlib.txt`). The vendored headers are byte-identical to upstream
-(github.com/memononen/nanosvg); they are not altered.
+Licence: **Zlib** (`licenses/Zlib.txt`). From github.com/memononen/nanosvg. `nanosvg.h` is
+**altered**, and says so in its own header (zlib clause 2): a cap on `class`/`style` re-entry while
+parsing styles, and a fix for a one-byte over-read on an empty declaration, because channel logos
+reach this parser from the network. `nanosvgrast.h` is unaltered.
 The upstream headers credit, and we reproduce, the following derivations:
 
 - The SVG parser is based on **Anti-Grain Geometry 2.4** SVG example — Copyright (C) 2002-2004

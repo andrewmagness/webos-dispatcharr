@@ -550,7 +550,12 @@ impl SetupScreen {
             SetupOutcome::Connected { record, saved, resume_on_launch } => {
                 let server = record.account.server.base();
                 self.prefill(&server, &record.username);
-                // The password has done its one job; it does not stay in memory.
+                // The password has done its one job: its buffer, the one copy the screen holds, is
+                // replaced (the masked view keeps only one mask per character, never the text).
+                // The freed allocation is not zeroed, and the copy handed to the sign-in worker is
+                // dropped there unzeroed too: this bounds how long the screen holds it, and does
+                // not defend against a reader of process memory, which SECURITY.md puts out of
+                // scope.
                 self.fields[2] = TextBuffer::new(String::new(), 0);
                 self.failure = None;
                 self.connected = Some(Connected {

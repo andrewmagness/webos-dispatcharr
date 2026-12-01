@@ -1115,9 +1115,8 @@ impl Diag {
 
 pub fn diag(ps: &crate::route::PlaybackSession) -> Diag {
     let (fed_v, fed_a) = engine::fed_totals();
-    // The sink hands back the seam's own static buffer — never NULL, "" when no window was
-    // created — so this is a copy of a bounded char[64], not a borrow with a lifetime to reason about.
-    let window_id = sink().window_id().to_string_lossy().into_owned();
+    // A copy of the seam's window id ("" when no window was created).
+    let window_id = sink().window_id();
     let load_a = SHARED.dg_load_a.load(Relaxed);
     let playable_buffer_ms = playable_buffer_ms(
         SHARED.hls_video_tail_ns.load(Relaxed),

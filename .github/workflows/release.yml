@@ -108,8 +108,20 @@ jobs:
         env:
           LINE: ${{ inputs.line }}
           CANDIDATE: ${{ inputs.candidate }}
+          VERSION: ${{ inputs.version }}
+          REBUILD_TAG: ${{ inputs.rebuild_tag }}
         run: |
           set -euo pipefail
+          # Every dispatch input reaches the jobs below only through `env:`, and is shape-checked
+          # here first: a value interpolated into a `run:` script with `${{ }}` is script text.
+          if [ -n "$VERSION" ] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version '$VERSION' is not X.Y.Z."
+            exit 1
+          fi
+          if [ -n "$REBUILD_TAG" ] && ! [[ "$REBUILD_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::rebuild_tag '$REBUILD_TAG' is not vX.Y.Z."
+            exit 1
+          fi
           line="$LINE"
           if [ -n "$line" ] && ! [[ "$line" =~ ^release/v[0-9]+\.[0-9]+$ ]]; then
             echo "::error::line '$line' is not a maintenance branch — expected release/vX.Y (e.g. release/v0.6) or empty for main."
@@ -129,10 +141,11 @@ jobs:
         env:
           LINE: ${{ inputs.line || 'main' }}
           CANDIDATE: ${{ inputs.candidate }}
+          SPEC: ${{ inputs.version || inputs.bump }}
         run: |
           set -euo pipefail
           line="$LINE"
-          spec='${{ inputs.version || inputs.bump }}'
+          spec="$SPEC"
           python3 ci/bump-version.py "$spec"
           new=$(python3 ci/bump-version.py --current)
           tag="v$new"
@@ -247,13 +260,20 @@ jobs:
     steps:
       - name: Resolve the tag
         id: ref
+        env:
+          TAG_IN: ${{ needs.prepare.outputs.tag || inputs.rebuild_tag || github.ref_name }}
+          LINE_IN: ${{ needs.prepare.outputs.line }}
         run: |
           set -euo pipefail
-          tag='${{ needs.prepare.outputs.tag || inputs.rebuild_tag || github.ref_name }}'
+          tag="$TAG_IN"
           [ -n "$tag" ] || { echo "::error::no tag resolved"; exit 1; }
+          # The one shape a release tag has, whichever of the three ways it came in (a dispatch,
+          # `rebuild_tag`, a pushed tag). Every later job reads `outputs.tag`, so it is checked
+          # once, here, before anything uses it.
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag '$tag' is not vX.Y.Z"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-          line='${{ needs.prepare.outputs.line }}'
+          line="$LINE_IN"
           if [ -z "$line" ]; then
             version="${tag#v}"
             case "$version" in
@@ -266,6 +286,7 @@ jobs:
                 ;;
             esac
           fi
+          [[ "$line" =~ ^(main|release/v[0-9]+\.[0-9]+)$ ]] || { echo "::error::line '$line' is not main or release/vX.Y"; exit 1; }
           echo "line=$line" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -274,9 +295,11 @@ jobs:
         # appinfo.json is the single source of the version (the Makefile derives IPK_VERSION from
         # it). A tag that disagrees would publish an .ipk whose filename, control file and manifest
         # all say something else — and webosbrew's registry reads the version out of the archive.
+        env:
+          TAG: ${{ steps.ref.outputs.tag }}
         run: |
           set -euo pipefail
-          tag='${{ steps.ref.outputs.tag }}'
+          tag="$TAG"
           want="${tag#v}"
           have=$(python3 -c "import json;print(json.load(open('pkg/appinfo.json'))['version'])")
           [ "$want" = "$have" ] || {
@@ -425,9 +448,11 @@ jobs:
       # release AUDIT's job now, generated from the artifact rather than pasted through a sentinel.
       - name: Render the release body from the committed note
         id: render
+        env:
+          TAG: ${{ needs.guard.outputs.tag }}
         run: |
           set -euo pipefail
-          tag='${{ needs.guard.outputs.tag }}'
+          tag="$TAG"
           note="docs/release-notes/$tag.md"
           [ -f "$note" ] || { echo "::error::$note is missing — the release would publish with no notes"; exit 1; }
           ipk=$(ls dist/*.ipk)
@@ -489,9 +514,11 @@ jobs:
       # cannot be produced from the artifact means something about the artifact is not what the
       # release is about to claim.
       - name: Generate the release audit from the built artifact
+        env:
+          TAG: ${{ needs.guard.outputs.tag }}
         run: |
           set -euo pipefail
-          tag='${{ needs.guard.outputs.tag }}'
+          tag="$TAG"
           # Job-level verdicts first, then the in-build gate rows the build job appended as each
           # gate passed. `bash -e` means a failed gate never reached its own row.
           {
@@ -550,12 +577,13 @@ jobs:
       - name: Verify what the public downloads
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.guard.outputs.tag || github.ref_name }}
         run: |
           set -o pipefail
           # Captured as well as printed: this verdict is the audit's last section, and it is the
           # one thing in the file that needs a LIVE release to establish. The colour codes go —
           # they are for a terminal, not for a markdown code block.
-          ci/verify-published.sh "${{ needs.guard.outputs.tag || github.ref_name }}" 2>&1 \
+          ci/verify-published.sh "$TAG" 2>&1 \
             | tee /tmp/published.txt
           sed -i 's/\x1b\[[0-9;]*m//g' /tmp/published.txt
 
@@ -569,10 +597,13 @@ jobs:
       # runs a full cross-build on every push.
       - name: Commit the completed audit to its line
         if: always() && steps.publish.conclusion == 'success'
+        env:
+          TAG: ${{ needs.guard.outputs.tag }}
+          LINE: ${{ needs.guard.outputs.line }}
         run: |
           set -euo pipefail
-          tag='${{ needs.guard.outputs.tag }}'
-          line='${{ needs.guard.outputs.line }}'
+          tag="$TAG"
+          line="$LINE"
           git config user.name  'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git fetch origin "$line"

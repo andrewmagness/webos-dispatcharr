@@ -33,12 +33,15 @@ pub enum Scrubbed {
 /// Header names whose VALUE is a credential wherever it appears. Matched case-insensitively and
 /// followed to the end of the line: a header value has no in-line terminator to stop at, and half
 /// a bearer token is still a bearer token.
-const CREDENTIAL_HEADERS: [&str; 5] = [
+const CREDENTIAL_HEADERS: [&str; 7] = [
     "authorization:",
     "cookie:",
     "set-cookie:",
     "x-plex-token:",
     "proxy-authorization:",
+    // Dispatcharr's own: `dispatcharr::client` sends the account's key as `X-API-Key:`.
+    "x-api-key:",
+    "api-key:",
 ];
 
 /// Query parameters whose value is a secret. `X-Plex-Token` is here too even though
@@ -411,7 +414,7 @@ fn replace_quoted_value(s: &str, key: &str, close: char, placeholder: &str) -> S
 ///   log is written a few times a second, so that is a syscall storm for a string rewrite.
 ///
 /// So the list is PUSHED here by the account layer (`plx_dispatcharr::dispatcharr::account`, the
-/// signed-in username) via [`set_identities`] whenever it changes, and
+/// signed-in username and the API key) via [`set_identities`] whenever it changes, and
 /// read under a short-lived lock this module owns end to end. Nothing inside that lock logs, so
 /// there is no cycle to re-create.
 ///
@@ -452,11 +455,29 @@ fn still_looks_secret(s: &str) -> bool {
     if lower.contains("bearer ") {
         return true;
     }
-    CREDENTIAL_PARAMS.iter().any(|k| {
-        lower
-            .find(k)
-            .is_some_and(|at| !s[at + k.len()..].starts_with("<redacted>"))
-    })
+    first_live_param(&lower, s).is_some()
+}
+
+/// The leftmost credential parameter on the line whose value is not already the placeholder.
+///
+/// EVERY occurrence of every name is considered, not just the first: a first match that is already
+/// `<redacted>` used to end the search, so a REPEATED parameter (`?token=A&token=B`) kept its
+/// second value. And a name only counts at a parameter boundary (line start, or after a byte that
+/// cannot be part of a parameter name), so `token=` inside `x-plex-token=<redacted>` does not
+/// stand in for a real `token=` later on the line.
+fn first_live_param(lower: &str, s: &str) -> Option<(usize, &'static str)> {
+    let at_boundary = |i: usize| {
+        i == 0 || {
+            let b = lower.as_bytes()[i - 1];
+            !(b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        }
+    };
+    CREDENTIAL_PARAMS
+        .iter()
+        .flat_map(|k| lower.match_indices(k).map(move |(i, _)| (i, *k)))
+        .filter(|(i, _)| at_boundary(*i))
+        .filter(|(i, k)| !s[i + k.len()..].starts_with("<redacted>"))
+        .min_by_key(|(i, _)| *i)
 }
 
 /// `Authorization: Bearer abc` → `Authorization: <redacted>`. To end of line, deliberately.
@@ -482,15 +503,9 @@ fn scrub_params(s: &str) -> String {
     let mut out = s.to_string();
     loop {
         let lower = out.to_ascii_lowercase();
-        let Some((at, key)) = CREDENTIAL_PARAMS
-            .iter()
-            .filter_map(|k| lower.find(k).map(|i| (i, *k)))
-            .filter(|(i, k)| {
-                // the value must not already be the placeholder, or this loops forever
-                !out[i + k.len()..].starts_with("<redacted>")
-            })
-            .min_by_key(|(i, _)| *i)
-        else {
+        // A match whose value is already the placeholder is skipped (or this loops forever);
+        // `first_live_param` says why every occurrence is searched.
+        let Some((at, key)) = first_live_param(&lower, &out) else {
             return out;
         };
         let vstart = at + key.len();
@@ -621,6 +636,33 @@ mod tests {
         let out = kept("a?token=AAA b?apikey=BBB");
         assert!(!out.contains("AAA") && !out.contains("BBB"), "{out}");
         assert_eq!(out.matches("<redacted>").count(), 2);
+    }
+
+    /// A REPEATED parameter: the first value's placeholder must not hide the second value.
+    #[test]
+    fn a_repeated_parameter_loses_every_value() {
+        let out = kept("GET /x?token=AAA&token=BBB ok");
+        assert!(!out.contains("AAA") && !out.contains("BBB"), "{out}");
+        let out = kept("a?apikey=AAA b?apikey=BBB c?apikey=CCC");
+        assert!(!out.contains("BBB") && !out.contains("CCC"), "{out}");
+    }
+
+    /// A SHADOWED parameter: `token=` occurs inside `x-plex-token=<redacted>`, and that match must
+    /// not stand in for the real `token=` later on the line.
+    #[test]
+    fn a_parameter_name_inside_a_longer_one_does_not_shadow_the_real_one() {
+        let out = kept("u?X-Plex-Token=AAA&q=1 then v?token=BBB");
+        assert!(!out.contains("AAA") && !out.contains("BBB"), "{out}");
+        assert!(out.contains("q=1"), "{out}");
+    }
+
+    /// Dispatcharr's own credential header. Nothing logs headers today; this is the line that
+    /// would leak the moment something did.
+    #[test]
+    fn the_dispatcharr_api_key_header_is_a_credential() {
+        let out = kept("req X-API-Key: 0123456789abcdef");
+        assert!(!out.contains("0123456789abcdef"), "{out}");
+        assert!(!kept("api-key: s3cret").contains("s3cret"));
     }
 
     /// **The device leak** (found on a real TV, `stream.rs:947`): a DNS resolution failure logs

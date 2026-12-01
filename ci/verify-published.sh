@@ -98,15 +98,26 @@ PY
 
   # Every payload file, not just the binary. check-elf.sh only ever looked at pkg/dispatcharrtv, which
   # is how the maintainer's working directory shipped inside three FFmpeg libraries.
-  ( cd "$WORK" && python3 -c "
+  # The app AND the storage helper service, every file at every depth. An extraction that fails,
+  # or a scan that finds no file at all, is a FAILURE: a loop over nothing used to print "ok".
+  if ( cd "$WORK" && python3 -c "
 d=open('$(basename "$IPK")','rb').read(); i=d.find(b'data.tar.gz')
-open('data.tar.gz','wb').write(d[i+60:i+60+int(d[i+48:i+58])])" && tar xzf data.tar.gz ) >/dev/null 2>&1
-  DIRTY=0
-  for f in "$WORK"/usr/palm/applications/com.magness.dispatcharrtv/*; do
-    [ -f "$f" ] || continue
-    scan_paths "$f" || { bad "$(basename "$f") carries a build-machine path"; DIRTY=1; }
-  done
-  [ "$DIRTY" = 0 ] && ok "no payload file carries a build-machine path"
+open('data.tar.gz','wb').write(d[i+60:i+60+int(d[i+48:i+58])])" && tar xzf data.tar.gz ) >/dev/null 2>&1; then
+    DIRTY=0
+    SCANNED=0
+    while IFS= read -r -d '' f; do
+      SCANNED=$((SCANNED + 1))
+      scan_paths "$f" || { bad "${f#"$WORK"/} carries a build-machine path"; DIRTY=1; }
+    done < <(find "$WORK/usr/palm/applications/com.magness.dispatcharrtv" \
+                  "$WORK/usr/palm/services/com.magness.dispatcharrtv.storage" -type f -print0 2>/dev/null)
+    if [ "$SCANNED" -eq 0 ]; then
+      bad "no payload file was found to scan for build-machine paths"
+    elif [ "$DIRTY" = 0 ]; then
+      ok "no payload file carries a build-machine path ($SCANNED files, app and storage service)"
+    fi
+  else
+    bad "the published .ipk's data archive could not be extracted, so its payload was not scanned"
+  fi
 
   printf '\n%d passed, %d failed, %d to look at\n' "$PASS" "$FAIL" "$NOTE"
   [ "$FAIL" -eq 0 ] || exit 1

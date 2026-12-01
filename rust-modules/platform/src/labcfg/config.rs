@@ -27,8 +27,8 @@
 //!
 //! **Two: that is one remote on one firmware.** A Cloud Test Lab set may spell the buttons
 //! differently, or its virtual remote may not offer them at all — which is why the account-menu
-//! row reaches the same upload with the D-pad alone. And the app logs every press's raw bytes
-//! unconditionally, so the first successful upload by any route re-answers the question for
+//! row reaches the same upload with the D-pad alone. And the app logs every press's decoded codes
+//! (hex; 486–489 are never masked), so the first successful upload by any route re-answers the question for
 //! whatever set it came from. `docs/lab-diagnostics.md` §7 is the full account.
 use serde::Deserialize;
 use std::sync::OnceLock;

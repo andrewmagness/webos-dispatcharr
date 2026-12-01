@@ -243,6 +243,7 @@ class FrameHub:
 # is worse than a reconnect (the page auto-rejoins at the next GOP, <=1s).
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 WS_CLIENT_CAP = 2 * 1024 * 1024  # bytes queued per client before we cut them loose
+WS_CLIENT_FRAME_MAX = 64 * 1024  # largest data frame a client may send (the page sends none)
 
 
 def ws_frame(payload: bytes, opcode=0x2) -> bytes:
@@ -284,11 +285,17 @@ class TsHub:
         return c
 
     def enqueue(self, c, frame: bytes):
+        # The same cap as `feed`: a client that pings and never reads must not grow its queue
+        # without bound through its own Pongs.
         with self.lock:
-            if not c["dead"]:
-                c["q"].append(frame)
-                c["bytes"] += len(frame)
-                c["cond"].notify_all()
+            if c["dead"]:
+                return
+            if c["bytes"] + len(frame) > WS_CLIENT_CAP:
+                self._kill_locked(c)
+                return
+            c["q"].append(frame)
+            c["bytes"] += len(frame)
+            c["cond"].notify_all()
 
     def _kill_locked(self, c):
         c["dead"] = True
@@ -314,20 +321,29 @@ def ws_reader(rfile, hub: TsHub, c):
     handler's BufferedReader may hold pre-read bytes). Ping -> queue a Pong for the
     WRITER to send (single-writer invariant); Close/EOF -> mark dead. This thread
     never writes the socket."""
+    def exact(n):
+        b = rfile.read(n) if n else b""
+        if len(b) != n:
+            raise EOFError
+        return b
+
     try:
         while not c["dead"]:
-            h = rfile.read(2)
-            if not h or len(h) < 2:
-                break
+            h = exact(2)
             opcode = h[0] & 0x0F
             masked = h[1] & 0x80
             ln = h[1] & 0x7F
             if ln == 126:
-                ln = int.from_bytes(rfile.read(2), "big")
+                ln = int.from_bytes(exact(2), "big")
             elif ln == 127:
-                ln = int.from_bytes(rfile.read(8), "big")
-            mask = rfile.read(4) if masked else b"\x00" * 4
-            payload = rfile.read(ln) if ln else b""
+                ln = int.from_bytes(exact(8), "big")
+            # The page sends only control frames. RFC 6455 caps those at 125 bytes; a data frame
+            # is allowed WS_CLIENT_FRAME_MAX. A length the client merely declares is never
+            # allocated beyond that.
+            if ln > (125 if opcode >= 0x8 else WS_CLIENT_FRAME_MAX):
+                break
+            mask = exact(4) if masked else b"\x00" * 4
+            payload = exact(ln)
             if masked and payload:
                 payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
             if opcode == 0x9:  # ping
@@ -335,7 +351,7 @@ def ws_reader(rfile, hub: TsHub, c):
             elif opcode == 0x8:  # close
                 hub.enqueue(c, ws_frame(payload[:2], opcode=0x8))
                 break
-    except (OSError, ValueError):
+    except (OSError, ValueError, EOFError):
         pass
     finally:
         hub.kill(c)
@@ -489,6 +505,7 @@ def app_reader(hub: FrameHub, stats: dict, port: int, res, svc_cmd=None):
         sock.settimeout(10)  # keepalive cadence is 5s, so a healthy link never trips this
         w, h = res if res else (0, 0)
         sock.sendall(b"PXRQ" + w.to_bytes(2, "little") + h.to_bytes(2, "little"))
+        carry = b""  # JPEG bytes a header resync read past its header
         while not hub.stopped:
             hdr = sock_read_exact(sock, 16)
             if len(hdr) != 16:
@@ -499,10 +516,18 @@ def app_reader(hub: FrameHub, stats: dict, port: int, res, svc_cmd=None):
                 while not hub.stopped:
                     i = win.find(b"PXFR")
                     if i >= 0:
-                        rest = sock_read_exact(sock, 16 - (len(win) - i))
-                        if not rest:
-                            return True
-                        hdr = bytes(win[i:]) + rest
+                        need = 16 - (len(win) - i)
+                        if need > 0:
+                            rest = sock_read_exact(sock, need)
+                            if len(rest) != need:
+                                return True
+                            hdr = bytes(win[i:]) + rest
+                        else:
+                            # The header is already in hand, and what follows it is the start of
+                            # the JPEG: keep it rather than read past it (this branch used to ask
+                            # for a non-positive length, get b"", and drop the connection).
+                            hdr = bytes(win[i:i + 16])
+                            carry = bytes(win[i + 16:])
                         break
                     win = win[-3:]
                     more = sock.recv(4096)
@@ -513,7 +538,8 @@ def app_reader(hub: FrameHub, stats: dict, port: int, res, svc_cmd=None):
             if not (0 < n <= 8 * 1024 * 1024):
                 continue  # insane length: drop and rescan
             seq = int.from_bytes(hdr[8:12], "little")
-            jpeg = sock_read_exact(sock, n)
+            head, carry = carry[:n], b""  # bytes a resync already read past its header
+            jpeg = head + sock_read_exact(sock, n - len(head)) if len(head) < n else head
             if len(jpeg) != n:
                 return True
             now = time.monotonic()

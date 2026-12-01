@@ -1288,14 +1288,13 @@ fn start_bufferfeed_inner(
         sink_env = static_envelope(LoadVideo::H264);
         PAYLOAD_V
     };
-    // The windowId splice happens HERE, at the single point every payload variant passes through,
-    // rather than inside build_av_payload — three of the four variants are static strings that
-    // never see the builder, and a binding that works only for streamed A/V would be the kind of
-    // bug that reproduces on some content and not others.
-    // ...and the appId substitution happens here for the same reason, and BEFORE the splice —
-    // `with_window_id`'s anchor is the composed `"appId":"<id>"`, so the placeholder has to be
-    // gone by then.
-    let payload_c = std::ffi::CString::new(with_window_id(pa.mt(), &with_app_id(payload_str))).unwrap();
+    // The appId substitution and (below, past the start guards) the windowId splice happen in
+    // this function, the single point every payload variant passes through, rather than inside
+    // build_av_payload — three of the four variants are static strings that never see the
+    // builder, and a binding that works only for streamed A/V would be the kind of bug that
+    // reproduces on some content and not others. The appId goes in FIRST: `with_window_id`'s
+    // anchor is the composed `"appId":"<id>"`, so the placeholder has to be gone by then.
+    let payload_str = with_app_id(payload_str);
     if stream {
         // What the payload ACTUALLY declared, once, in the event log. Not test scaffolding: until
         // this line, the only answer to "what did we tell the television this stream was" lived in
@@ -1342,6 +1341,10 @@ fn start_bufferfeed_inner(
         log("start_bufferfeed: prepared route lost before native construction");
         return Err(crate::route::RouteStartResult::StartFailed);
     };
+    // The exported window is created only now, past every refusal above: created earlier, an
+    // overlapping start overwrote the live session's window id before it was refused, and each
+    // of those returns leaked the window it had just made. The two failures below destroy it.
+    let payload_c = std::ffi::CString::new(with_window_id(pa.mt(), &payload_str)).unwrap();
 
     // fd = -1 (CLOSED) so a teardown before/without http_open doesn't close(0)
     let mut hs = plx_net::stream::http_stream_boxed();
@@ -1387,6 +1390,7 @@ fn start_bufferfeed_inner(
                 // about to drop with this early return, so retract the pointer first — the pump
                 // and teardown both read it straight off SHARED.
                 SHARED.hs_ptr.store(std::ptr::null_mut(), Ordering::Release);
+                unsafe { sink().destroy_window(pa.mt()) };
                 return Err(crate::route::RouteStartResult::StartFailed);
             }
         }
@@ -1422,6 +1426,7 @@ fn start_bufferfeed_inner(
         if !p.is_null() {
             plx_net::stream::http_close(p); // sole owner now: the reader is joined
         }
+        unsafe { sink().destroy_window(pa.mt()) };
         return Err(crate::route::RouteStartResult::StartFailed);
     }
     let eng = Engine {

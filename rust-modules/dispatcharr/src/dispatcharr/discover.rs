@@ -57,7 +57,7 @@ pub fn scan() -> Vec<Found> {
 pub fn identify(addr: SocketAddr) -> Option<Found> {
     let address = format!("http://{addr}");
     let server = Server::parse(&address).ok()?;
-    let version = super::auth::version(&server).ok()?;
+    let version = super::auth::probe(&server).ok()?;
     Some(Found { address, version: version.version })
 }
 

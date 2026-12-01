@@ -623,9 +623,11 @@ impl GuideScreen {
             }
             if let Some(listing) = &self.listing {
                 if self.pending.is_none() && listing.window.stale(listing.fetched_at, self.now) {
-                    self.carry = self.cursor(cx).map(|(row, slot)| {
-                        let channel = listing.channels[row].id;
-                        (channel, listing.slot(row, slot).map_or(self.anchor, |s| s.start.max(self.anchor)))
+                    // `get`, not an index: the focus engine's row can be one frame behind a listing
+                    // that a favourites or group toggle just shortened.
+                    self.carry = self.cursor(cx).and_then(|(row, slot)| {
+                        let channel = listing.channels.get(row)?.id;
+                        Some((channel, listing.slot(row, slot).map_or(self.anchor, |s| s.start.max(self.anchor))))
                     });
                     self.request(fx);
                 }

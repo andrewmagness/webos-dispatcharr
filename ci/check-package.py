@@ -1147,6 +1147,18 @@ ALLOWED_PATH = re.compile(rb"webos-ndk|^/home/runner/")
 # and the section that exists to keep a maintainer's working directory out of three FFmpeg
 # libraries (v0.2.1, which shipped exactly that) would have reported success by saying nothing.
 check(PAYLOAD.is_dir(), f"the staged payload directory exists ({PAYLOAD.relative_to(ROOT)})")
+# The storage helper ships too (`usr/palm/services/<id>.storage/`, the archive contract graded by
+# `storage_archive_errors` below), and it is linked by the same toolchain, so it is scanned for
+# the same build-machine paths. It was the one shipped ELF this section never read.
+SERVICE_PAYLOAD = ROOT / "ipkroot/data/usr/palm/services" / f"{PACKAGED_ID}.storage"
+check(SERVICE_PAYLOAD.is_dir(), f"the staged storage service directory exists ({SERVICE_PAYLOAD.relative_to(ROOT)})")
+for member in sorted(SERVICE_PAYLOAD.rglob("*")) if SERVICE_PAYLOAD.is_dir() else []:
+    if not member.is_file():
+        continue
+    dirty = sorted({m for m in HOSTPATH.findall(member.read_bytes()) if not ALLOWED_PATH.search(m)})
+    check(not dirty,
+          f"storage service {member.relative_to(SERVICE_PAYLOAD)} carries no build-machine path"
+          + (f" (saw {dirty[0].decode(errors='replace')})" if dirty else ""))
 for member in sorted(PAYLOAD.rglob("*")) if PAYLOAD.is_dir() else []:
     if not member.is_file():
         continue

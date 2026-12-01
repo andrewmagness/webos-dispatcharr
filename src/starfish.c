@@ -81,9 +81,9 @@ static char g_window_id[64];                /* our copy of SDL's string — see 
  * (LG's typo, present verbatim in the NDK's SDL_webOS.h); the literal avoids inheriting it. */
 #define VP_EXPORTED_TYPE_VIDEO 0
 
-int vp_mode(void) {
-    if (g_vp_mode >= 0) return g_vp_mode;
-
+/* The resolution itself, run exactly once (vp_mode). It fills `acb` and `sdlvp` and then
+ * publishes g_vp_mode; pthread_once makes every caller see all three complete. */
+static void vp_mode_resolve(void) {
     /* ACB first: on a 4.x set it is the only path, and probing SDL there costs five failed
      * lookups. RTLD_NOW so a half-usable library is rejected here rather than mid-playback. */
     void *h = dlopen("libAcbAPI.so.1", RTLD_NOW | RTLD_GLOBAL);
@@ -105,7 +105,7 @@ int vp_mode(void) {
             acb.setMediaVideoData && acb.setState && acb.setDisplayWindow) {
             g_vp_mode = VP_ACB;
             if (elogf) { fprintf(elogf, "vplane: ACB (webOS 4.x)\n"); fflush(elogf); }
-            return g_vp_mode;
+            return;
         }
         if (elogf) { fprintf(elogf, "vplane: libAcbAPI.so.1 opened but is missing entry points\n"); fflush(elogf); }
     }
@@ -120,11 +120,24 @@ int vp_mode(void) {
     if (sdlvp.createExportedWindow && sdlvp.setExportedWindow) {
         g_vp_mode = VP_EXPORTED;
         if (elogf) { fprintf(elogf, "vplane: SDL exported window (webOS 5+)\n"); fflush(elogf); }
-        return g_vp_mode;
+        return;
     }
 
     g_vp_mode = VP_NONE;
     if (elogf) { fprintf(elogf, "vplane: NONE — no libAcbAPI and no SDL exported window; video cannot be shown\n"); fflush(elogf); }
+}
+
+/* Which video-plane path this firmware has. Resolved once, on first use, under pthread_once: the
+ * resolution writes the `acb` and `sdlvp` tables, and every Rust caller is on the main thread by
+ * convention only (`VideoSink::window_mode` takes no MainThread token), so an unguarded lazy
+ * init was a data race waiting for its first off-thread caller. A failed pthread_once leaves
+ * g_vp_mode at -1, which no caller reads as a usable path. */
+static pthread_once_t g_vp_once = PTHREAD_ONCE_INIT;
+
+int vp_mode(void) {
+    if (pthread_once(&g_vp_once, vp_mode_resolve) != 0) {
+        if (elogf) { fprintf(elogf, "vplane: pthread_once failed; no video-plane path\n"); fflush(elogf); }
+    }
     return g_vp_mode;
 }
 

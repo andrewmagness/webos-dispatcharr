@@ -597,31 +597,15 @@ unsafe fn ingest_sdl_event_with_window(app: &mut App, fr: &mut Frame,
         || et == SDL_TEXTINPUT
         || et == SDL_TEXTEDITING
     {
-        // 48 bytes, not 32: a TEXTINPUT event's `text[32]` starts at +16 on the
-        // television (LG's `inputSource` shifts it), so it ENDS at exactly +48. At the
-        // old width the one event whose payload the offsets are most easily wrong
-        // about would have left a forensic trail that stopped just before the payload.
-        let mut hex = String::with_capacity(96);
-        for b in &app.ev[..48] {
-            hex.push_str(&format!("{b:02x}"));
-        }
-        let what = match et {
-            SDL_TEXTINPUT => "text",
-            // **The IME's PRE-EDIT, and the reason it is logged at all.** The panel's
-            // word prediction is a REPLACE — tapping "summer" under a typed "summ"
-            // means *delete what I was predicting on, then commit this* — and the app
-            // sees only the commit, so the field reads "summsummer" (reported from the
-            // couch 2026-08-15). Whether the delete half reaches us as `SDL_TEXTEDITING`
-            // (`text_model.delete_surrounding_text` mapped onto SDL's pre-edit) or as
-            // nothing at all decides whether the fix can be exact or has to be a
-            // heuristic — and this arm is the only way to find out, since nothing in
-            // the app has ever read this event.
-            SDL_TEXTEDITING => "edit",
-            _ => "key",
-        };
+        // The event's shape, never its payload: `textinput::describe_event` says why (this
+        // line once hex-dumped the whole `text[32]`, so every character typed into Setup,
+        // the password included, reached the log), and what is still kept for the IME
+        // pre-edit investigation (the `edit` lines, reported 2026-08-15) and for the
+        // `inputSource` offset question.
         log(&format!(
-            "[{}] {what} type=0x{et:x} raw={hex}",
-            clock::now()
+            "[{}] {}",
+            clock::now(),
+            crate::textinput::describe_event(et, &app.ev)
         ));
     }
     if (0x103..=0x106).contains(&et) {

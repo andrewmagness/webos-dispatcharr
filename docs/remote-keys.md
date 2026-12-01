@@ -322,16 +322,19 @@ test and never on a television.
 codes are not derivable from anything on a desk: the table in §1 says what the fork *can* produce
 from a given evdev code, never which evdev code a given physical button emits.
 
-The app logs every keyboard event's raw bytes unconditionally, as
-`[<ticks>] key type=0x300 raw=<48 bytes of hex>`.
+A developer build (`FLAVOR=debug`, the `devtriggers` feature) logs every keyboard event as
+`[<ticks>] key type=0x300 state=0x.. wcode=0x.. sym=0x.. raw=<32 bytes of hex>`: the decoded codes,
+in hex, and the event's first 32 bytes. A release build logs only the decoded codes, with any code
+in the ASCII letter/digit range shown as `<alnum>` (a USB keyboard's typed characters), and no
+`raw=`, so this recipe needs a developer build. Text and IME events never log what was typed.
 
 1. Take the television's lock (`tv-lock` skill) and wake it (`wake-tv`).
 2. `make FLAVOR=debug deploy && make FLAVOR=debug run RUN_SECS=180`
 3. Press **every physical button** on the remote under test, slowly, one at a time, writing each one
    down as you go — the log gives you codes in order and nothing else, so that order is the only
    label they will ever have.
-4. Pull `make -s print-eventlog FLAVOR=debug` and decode each line's `+20` (`wcode`) and `+24`
-   (`sym`) as little-endian `u32`.
+4. Pull `make -s print-eventlog FLAVOR=debug` and read each line's `wcode=` and `sym=` (already
+   decoded from `+20` and `+24`); `raw=` holds the bytes those came from, for an offset question.
 5. Do it **once per remote**: the **Magic Remote** (done 2026-08-22, 336 lines) and a **standard IR
    remote** (checklist #26, never done — everything in this file has only ever been driven by the
    Magic Remote, which is exactly why that row is not a formality).

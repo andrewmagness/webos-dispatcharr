@@ -364,3 +364,56 @@ fn a_connection_that_never_answers_leaves_no_status_rather_than_a_code() {
     assert_eq!(hs_status(&*hs), 0, "a refused connection must not wear a status");
     http_close(&mut *hs);
 }
+
+/// A request line or header that carries CR, LF or another control byte would split the request:
+/// the bytes after it reach the server as a second request or an extra header. The path comes
+/// from the server's own JSON (a channel uuid), so the writer refuses it before anything is sent.
+#[test]
+fn a_control_byte_in_the_request_is_refused_before_anything_is_sent() {
+    use std::io::Read;
+    let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = srv.local_addr().unwrap().port();
+    srv.set_nonblocking(true).unwrap();
+    let host = std::ffi::CString::new("127.0.0.1").unwrap();
+    for (path, extra) in [
+        ("/x\r\nX-Injected: 1", None),
+        ("/x HTTP/1.1\r\n\r\nGET /evil", None),
+        ("/x\u{7}", None),
+        ("/x", Some("X-A: 1\r\n\r\nGET /evil HTTP/1.1\r\n")),
+        ("/x", Some("X-A: 1\nX-B: 2\r\n")),
+    ] {
+        let p = std::ffi::CString::new(path).unwrap();
+        let e = extra.map(|e| std::ffi::CString::new(e).unwrap());
+        let mut hs = http_stream_boxed();
+        let rv = http_open(
+            &mut *hs,
+            host.as_ptr(),
+            port as c_int,
+            p.as_ptr(),
+            e.as_ref().map_or(std::ptr::null(), |e| e.as_ptr()),
+            "GET",
+        );
+        assert!(rv != 0, "{path:?} / {extra:?} was sent");
+        // Whatever connected, it must have received no request bytes.
+        if let Ok((mut s, _)) = srv.accept() {
+            s.set_read_timeout(Some(std::time::Duration::from_millis(100))).unwrap();
+            let mut b = [0u8; 256];
+            let n = s.read(&mut b).unwrap_or(0);
+            assert_eq!(n, 0, "{path:?}: sent {:?}", String::from_utf8_lossy(&b[..n]));
+        }
+        http_close(&mut *hs);
+    }
+}
+
+/// Well-formed extra headers (CRLF-separated, tabs allowed in values) still go out.
+#[test]
+fn well_formed_extra_headers_are_still_sent() {
+    let (port, srv) = one_shot_server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
+    let host = std::ffi::CString::new("127.0.0.1").unwrap();
+    let p = std::ffi::CString::new("/a/b?c=1").unwrap();
+    let e = std::ffi::CString::new("Range: bytes=0-\r\nX-T: a\tb\r\n").unwrap();
+    let mut hs = http_stream_boxed();
+    assert_eq!(http_open(&mut *hs, host.as_ptr(), port as c_int, p.as_ptr(), e.as_ptr(), "GET"), 0);
+    http_close(&mut *hs);
+    srv.join().unwrap();
+}

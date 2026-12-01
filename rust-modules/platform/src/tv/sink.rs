@@ -2,7 +2,6 @@
 //! implements them over Starfish and ACB (`player::ffi`); the simulator implements them over its
 //! own clock (`player::ffi_host`).
 use plx_base::task::MainThread;
-use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_long, c_uint};
 
 /// Which video-plane binding this television has. See `src/starfish.h`'s `VP_*` and the long
@@ -52,10 +51,10 @@ pub trait VideoSink: Sync {
     unsafe fn destroy(&self, mt: &MainThread) -> c_int;
     unsafe fn quarantine(&self, mt: &MainThread);
     fn window_mode(&self) -> c_int;
-    /// The exported windowId the sink holds, or `""` when none was created. Never null. The
-    /// storage is the sink's own long-lived buffer (the C seam's `g_window_id`), rewritten only by
-    /// `create_window`/`destroy_window` on the main thread, so a caller copies it at once.
-    fn window_id(&self) -> &'static CStr;
+    /// The exported windowId the sink holds, or `""` when none was created: a COPY. The seam's
+    /// buffer (the C `g_window_id`) is rewritten by `create_window`/`destroy_window`, so handing
+    /// out a `&'static` borrow of it promised an immutability it does not have.
+    fn window_id(&self) -> String;
     /// # Safety
     /// Returns null when no window could be created (or the mode is not `VP_EXPORTED`); callers
     /// must check before reading the id. A non-null pointer is the sink's own buffer, valid until
@@ -107,7 +106,7 @@ impl VideoSink for NoSink {
     unsafe fn destroy(&self, _mt: &MainThread) -> c_int { 0 }
     unsafe fn quarantine(&self, _mt: &MainThread) {}
     fn window_mode(&self) -> c_int { VP_NONE }
-    fn window_id(&self) -> &'static CStr { c"" }
+    fn window_id(&self) -> String { String::new() }
     unsafe fn create_window(&self, _mt: &MainThread) -> *const c_char { std::ptr::null() }
     #[allow(clippy::too_many_arguments)]
     unsafe fn place_window(&self, _mt: &MainThread, _src_w: c_int, _src_h: c_int, _dst_x: c_int,

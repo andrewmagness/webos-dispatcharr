@@ -26,6 +26,17 @@
  *
  */
 
+/*
+ * LOCALLY MODIFIED for Dispatcharr TV (zlib licence clause 2: altered source, marked as such).
+ * Channel logos reach this parser from the network, so two changes bound what a hostile SVG
+ * can make it do:
+ *   1. NSVGparser.styleDepth caps nsvg__parseStyle re-entry at NSVG_MAX_STYLE_DEPTH. A `class`
+ *      property inside a class rule re-entered the same rule forever (stack overflow), and a
+ *      `style` property inside a style re-entered once per level, about 1 KiB of stack each.
+ *   2. nsvg__parseStyle skips an empty declaration instead of handing nsvg__parseNameValue a
+ *      range one byte past the terminator (a heap over-read on a class rule's copy).
+ */
+
 #ifndef NANOSVG_H
 #define NANOSVG_H
 
@@ -473,6 +484,7 @@ typedef struct NSVGparser
 	char pathFlag;
 	char defsFlag;
 	char styleFlag;
+	int styleDepth; // LOCAL: nsvg__parseStyle nesting, capped at NSVG_MAX_STYLE_DEPTH
 } NSVGparser;
 
 static void nsvg__xformIdentity(float* t)
@@ -1966,11 +1978,17 @@ static int nsvg__parseNameValue(NSVGparser* p, const char* start, const char* en
 	return nsvg__parseAttr(p, name, value);
 }
 
+// LOCAL: an inline style reaches here at depth 1, a class rule it names at 2; anything deeper is a
+// declaration naming `style` or `class` again, which no real document needs.
+#define NSVG_MAX_STYLE_DEPTH 4
+
 static void nsvg__parseStyle(NSVGparser* p, const char* str)
 {
 	const char* start;
 	const char* end;
 
+	if (p->styleDepth >= NSVG_MAX_STYLE_DEPTH) return;
+	p->styleDepth++;
 	while (*str) {
 		// Left Trim
 		while(*str && nsvg__isspace(*str)) ++str;
@@ -1978,13 +1996,15 @@ static void nsvg__parseStyle(NSVGparser* p, const char* str)
 		while(*str && *str != ';') ++str;
 		end = str;
 
-		// Right Trim
-		while (end > start &&  (*end == ';' || nsvg__isspace(*end))) --end;
-		++end;
+		// Right Trim (LOCAL: over the bytes BEFORE end, so an empty declaration stays empty
+		// rather than growing one byte past the terminator)
+		while (end > start && (end[-1] == ';' || nsvg__isspace(end[-1]))) --end;
 
-		nsvg__parseNameValue(p, start, end);
+		if (end > start)
+			nsvg__parseNameValue(p, start, end);
 		if (*str) ++str;
 	}
+	p->styleDepth--;
 }
 
 static void nsvg__parseAttribs(NSVGparser* p, const char** attr)

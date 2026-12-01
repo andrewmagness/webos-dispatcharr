@@ -7,7 +7,7 @@
 //!
 //! Every Dispatcharr response carries a `Date` header ([`plx_net::net::last_response_date`]), and
 //! the request door ([`super::client::send`]) records the difference between it and the device
-//! clock. [`now`] is the device clock while the two agree within [`SKEW_TOLERANCE_S`], and the
+//! clock, from a 2xx answer only and never from a discovery probe (`client::Clock`). [`now`] is the device clock while the two agree within [`SKEW_TOLERANCE_S`], and the
 //! device clock moved by that difference when they do not. The tolerance is wide on purpose: a
 //! request's own latency and the one-second resolution of `Date` are noise, and a correct device
 //! clock is left alone.
@@ -39,10 +39,10 @@ pub fn now() -> i64 {
 
 /// Record a server `Date` (Unix seconds) read just now.
 pub(super) fn observe(server: i64) {
-    let offset = server - device_now();
+    let offset = server.saturating_sub(device_now());
     OFFSET.store(offset, Ordering::Release);
     KNOWN.store(true, Ordering::Release);
-    let skewed = offset.abs() > SKEW_TOLERANCE_S;
+    let skewed = offset.unsigned_abs() > SKEW_TOLERANCE_S as u64;
     if APPLIED.swap(skewed, Ordering::AcqRel) != skewed {
         plx_base::eventlog::log(&if skewed {
             format!("dispatcharr: the television's clock is {offset}s from the server's; using the server's")
@@ -55,7 +55,7 @@ pub(super) fn observe(server: i64) {
 /// The policy: `device` moved by `offset` only when an offset is known and exceeds the tolerance.
 fn corrected(device: i64, offset: Option<i64>) -> i64 {
     match offset {
-        Some(o) if o.abs() > SKEW_TOLERANCE_S => device + o,
+        Some(o) if o.unsigned_abs() > SKEW_TOLERANCE_S as u64 => device.saturating_add(o),
         _ => device,
     }
 }

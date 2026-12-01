@@ -818,9 +818,9 @@ impl VideoSink for HostSink {
     fn window_mode(&self) -> c_int {
         unsafe { vp_mode() }
     }
-    fn window_id(&self) -> &'static CStr {
+    fn window_id(&self) -> String {
         // SAFETY: `vp_window_id` is never null and returns a static, NUL-terminated literal.
-        unsafe { CStr::from_ptr(vp_window_id()) }
+        unsafe { CStr::from_ptr(vp_window_id()) }.to_string_lossy().into_owned()
     }
     unsafe fn create_window(&self, _: &MainThread) -> *const c_char {
         vp_create_window()

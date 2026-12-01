@@ -86,7 +86,29 @@ impl Account {
     }
 
     /// The URL of a channel's live MPEG-TS stream.
+    ///
+    /// The uuid is the server's JSON, so it is one path SEGMENT whatever it holds: every byte
+    /// outside RFC 3986's unreserved set is percent-encoded, so a `/`, `..`, `?`, `#` or a control
+    /// byte cannot reach another path or end the request line. A real uuid is unreserved
+    /// characters only and comes out unchanged.
     pub fn stream_url(&self, channel: &Channel) -> String {
-        self.server.url(&format!("/proxy/ts/stream/{}", channel.uuid))
+        self.server.url(&format!("/proxy/ts/stream/{}", path_segment(&channel.uuid)))
     }
+}
+
+/// `text` as one URL path segment: RFC 3986 unreserved bytes as they are, everything else `%XX`.
+fn path_segment(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    // `.` and `..` alone are dot-segments a server may resolve; as a segment they are encoded too.
+    if out == "." || out == ".." {
+        out = out.replace('.', "%2E");
+    }
+    out
 }

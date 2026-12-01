@@ -271,7 +271,9 @@ Ranked by how much damage a wrong assumption does. *(Item 1 settled — see abov
    inserts `Uint32 inputSource` after `windowID`. That patch is applied by the openlgtv NDK to
    modern SDL2 as well, so the struct offsets very likely hold — but which value LG writes into
    `scancode` on webOS 5 is unverified, and the symbol database stores symbol names, never layouts.
-   *Settled by:* pressing a key and reading the raw bytes the log already prints.
+   *Settled by:* pressing a key on a developer (`devtriggers`) build and reading the `raw=` bytes its
+   key lines carry. A release build prints only the decoded fields, read at the very offsets in
+   question, so it cannot settle this.
 5. **Is the opaque-region clear still needed?** LSM composites fullscreen app surfaces with
    `useTextureAlpha = true` regardless, and Kodi sets a *full* opaque region on webOS and still
    punches through. Probably unnecessary on 5+; kept because it is cheap and cannot hurt. The real

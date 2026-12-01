@@ -683,6 +683,10 @@ fn directory_names(directory: &File) -> io::Result<Vec<String>> {
         return Err(io::Error::last_os_error());
     }
     let dir = Directory(dir);
+    // `dup` shares the open file description, and with it the read offset: the previous listing
+    // left that at the end of the directory, so without a rewind every listing after the first on
+    // this store came back empty.
+    unsafe { libc::rewinddir(dir.0) };
     let mut names = Vec::new();
     loop {
         let entry = unsafe { libc::readdir(dir.0) };
@@ -1218,6 +1222,22 @@ mod tests {
         assert!(widened.exists());
         assert!(unrelated.exists());
         assert!(other_key.exists());
+    }
+
+    /// The store keeps ONE directory descriptor for its life, and `dup` shares its read offset. A
+    /// listing left that offset at the end, so a second cleanup on the same store saw an empty
+    /// directory and removed nothing.
+    #[test]
+    fn a_second_cleanup_on_the_same_store_still_sees_the_directory() {
+        let d = Scratch::new();
+        let store = JsonStore::new(d.0.clone()).unwrap();
+        store.cleanup_temporaries(RecordKey::Session).unwrap();
+        let abandoned =
+            d.0.join(".session.json.new-0123456789abcdef0123456789abcdef");
+        std::fs::write(&abandoned, b"temporary").unwrap();
+        std::fs::set_permissions(&abandoned, std::fs::Permissions::from_mode(0o600)).unwrap();
+        store.cleanup_temporaries(RecordKey::Session).unwrap();
+        assert!(!abandoned.exists(), "the second listing came back empty");
     }
 
     #[test]

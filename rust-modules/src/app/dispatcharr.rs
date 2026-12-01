@@ -212,7 +212,9 @@ fn sign_in(address: &str, username: &str, password: String, reply: &Sender<Setup
     let server = match Server::parse(address) {
         Ok(server) => server,
         Err(e) => {
-            plx_base::eventlog::log(&format!("dispatcharr: address {address:?} not usable: {e}"));
+            // Not the address itself: it is what the user typed, and a bare host name (or a password
+            // pasted into the wrong field) has no shape the log scrubber can recognise.
+            plx_base::eventlog::log(&format!("dispatcharr: the typed address is not usable: {e}"));
             return answer(reply, SetupOutcome::Failed(e));
         }
     };

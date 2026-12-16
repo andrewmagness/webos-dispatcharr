@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-16T00:41:14Z",
+ "generated": "2026-12-16T15:30:29Z",
  "metrics": [
   {
    "change30_pct": 2.3,
@@ -23,10 +23,10 @@
    "unit": "s"
   },
   {
-   "change30_pct": -7.3,
+   "change30_pct": -10.5,
    "change7_pct": 11.8,
-   "d30": 6.0,
-   "delta30": -0.4,
+   "d30": 6.3,
+   "delta30": -0.7,
    "delta7": 0.6,
    "group": "local",
    "id": "bench.screens",
@@ -65,10 +65,10 @@
    "unit": "s"
   },
   {
-   "change30_pct": 0.7,
+   "change30_pct": -9.3,
    "change7_pct": 8.8,
-   "d30": 37.5,
-   "delta30": 0.3,
+   "d30": 41.7,
+   "delta30": -3.9,
    "delta7": 3.1,
    "group": "local",
    "id": "bench.leaf",
@@ -86,10 +86,10 @@
    "unit": "s"
   },
   {
-   "change30_pct": -8.7,
+   "change30_pct": -10.0,
    "change7_pct": 14.8,
-   "d30": 74.7,
-   "delta30": -6.5,
+   "d30": 75.8,
+   "delta30": -7.6,
    "delta7": 8.8,
    "group": "local",
    "id": "bench.tests",
@@ -107,28 +107,28 @@
    "unit": "s"
   },
   {
-   "change30_pct": -1.8,
-   "change7_pct": -1.1,
+   "change30_pct": 1.6,
+   "change7_pct": 2.4,
    "d30": 564.7,
-   "delta30": -10.3,
-   "delta7": -6.0,
+   "delta30": 9.1,
+   "delta7": 13.3,
    "group": "local",
    "id": "bench.check",
    "kind": "local",
    "label": "make check, the whole gate",
-   "n_now": 5,
+   "n_now": 4,
    "n_prev": 5,
-   "now": 554.4,
+   "now": 573.8,
    "parts": [
     {
      "id": "bench.check.cargo",
      "label": "make check: cargo branch",
-     "now": 554.0
+     "now": 573.0
     },
     {
      "id": "bench.check.python",
      "label": "make check: python branch",
-     "now": 255.0
+     "now": 280.0
     }
    ],
    "prev7": 560.4,
@@ -140,18 +140,18 @@
    "unit": "s"
   },
   {
-   "change30_pct": -1.8,
-   "change7_pct": -1.1,
+   "change30_pct": 1.6,
+   "change7_pct": 2.3,
    "d30": 564.0,
-   "delta30": -10.0,
-   "delta7": -6.0,
+   "delta30": 9.0,
+   "delta7": 13.0,
    "group": "local",
    "id": "bench.check.cargo",
    "kind": "local",
    "label": "make check: cargo branch",
-   "n_now": 5,
+   "n_now": 4,
    "n_prev": 5,
-   "now": 554.0,
+   "now": 573.0,
    "parent": "bench.check",
    "prev7": 560.0,
    "shown": false,
@@ -162,18 +162,18 @@
    "unit": "s"
   },
   {
-   "change30_pct": 2.4,
-   "change7_pct": -2.7,
+   "change30_pct": 12.4,
+   "change7_pct": 6.9,
    "d30": 249.0,
-   "delta30": 6.0,
-   "delta7": -7.0,
+   "delta30": 31.0,
+   "delta7": 18.0,
    "group": "local",
    "id": "bench.check.python",
    "kind": "local",
    "label": "make check: python branch",
-   "n_now": 5,
+   "n_now": 4,
    "n_prev": 5,
-   "now": 255.0,
+   "now": 280.0,
    "parent": "bench.check",
    "prev7": 262.0,
    "shown": false,
@@ -184,18 +184,18 @@
    "unit": "s"
   },
   {
-   "change30_pct": -20.0,
-   "change7_pct": -20.0,
+   "change30_pct": -41.7,
+   "change7_pct": -37.8,
    "d30": 0.5,
-   "delta30": -0.1,
-   "delta7": -0.1,
+   "delta30": -0.2,
+   "delta7": -0.2,
    "group": "local",
    "id": "bench.noop",
    "kind": "local",
    "label": "No-op build",
    "n_now": 5,
    "n_prev": 5,
-   "now": 0.4,
+   "now": 0.3,
    "prev7": 0.5,
    "shown": false,
    "state": "flat",
@@ -213,7 +213,7 @@
    "group": "local",
    "id": "bench.check",
    "label": "make check, the whole gate",
-   "now": 554.4
+   "now": 573.8
   },
   {
    "group": "local",
